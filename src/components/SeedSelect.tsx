@@ -101,22 +101,22 @@ export function SeedSelect({
   return (
     <div
       className={`min-h-[100dvh] bg-stone-950 text-stone-100 ${
-        device.isCompactLandscape || device.isMobileViewport ? 'px-3 py-4' : 'px-6 py-8'
+        device.isMobileUI ? 'safe-px safe-py' : 'px-6 py-8'
       }`}
     >
       <div className="mx-auto max-w-6xl">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-800 pb-4">
-          <div className="flex items-center gap-3">
+        <div className={`flex flex-wrap items-center justify-between gap-2.5 border-b border-stone-800 ${device.isMobileUI ? 'pb-2.5' : 'pb-4 gap-3'}`}>
+          <div className="flex items-center gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={onBack}
-              className="flex min-h-[44px] items-center gap-2 rounded-lg border border-stone-700 bg-stone-900 px-4 py-2 text-sm font-medium text-stone-200 hover:bg-stone-800 whitespace-nowrap"
+              className="flex min-h-[42px] sm:min-h-[44px] items-center gap-2 rounded-lg border border-stone-700 bg-stone-900 px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-medium text-stone-200 hover:bg-stone-800 whitespace-nowrap"
             >
               <ArrowLeft className="h-4 w-4" />
               {t('back')}
             </button>
             <div>
-              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-stone-400">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-semibold text-stone-400">
                 <span>
                   {level.worldName} · Nivel {level.levelNum}/10
                 </span>
@@ -157,7 +157,7 @@ export function SeedSelect({
                   </>
                 )}
               </div>
-              <h1 className="text-2xl font-bold font-display text-white">
+              <h1 className="text-lg sm:text-2xl font-bold font-display text-white">
                 {t('seedSelectTitle')} — {level.worldName} ({level.levelNum})
               </h1>
             </div>
@@ -173,14 +173,14 @@ export function SeedSelect({
                 deck.includes('imitater') ? imitaterTargetId : undefined,
               )
             }
-            className="flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm sm:text-base font-bold font-display text-white shadow-lg transition-colors hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
+            className="flex min-h-[42px] sm:min-h-[44px] items-center gap-2 rounded-xl bg-emerald-600 px-4 sm:px-5 py-2 text-xs sm:text-base font-bold font-display text-white shadow-lg transition-colors hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
           >
-            <Play className="h-5 w-5 fill-current" />
+            <Play className="h-4 w-4 sm:h-5 sm:w-5 fill-current" />
             {isConveyorMode ? t('startConveyor') : `${t('startDefend')} (${deck.length}/${effectiveLimit})`}
           </button>
         </div>
 
-        <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <div className={`${device.isMobileUI ? 'mt-3 gap-4' : 'mt-6 gap-6'} grid grid-cols-1 lg:grid-cols-3`}>
           <div className="lg:col-span-2 space-y-6">
             {isConveyorMode ? (
               <section className="rounded-xl border border-amber-500/40 bg-amber-950/30 p-5">
@@ -240,14 +240,14 @@ export function SeedSelect({
                   </div>
                 )}
 
-                <div className={`grid grid-cols-4 gap-2 ${effectiveLimit >= 9 ? 'sm:grid-cols-9' : 'sm:grid-cols-8'}`}>
+                <div className={`grid ${device.isMobileUI ? 'grid-cols-5 gap-1.5' : 'grid-cols-4 gap-2'} ${effectiveLimit >= 9 ? 'sm:grid-cols-9' : 'sm:grid-cols-8'}`}>
                   {Array.from({ length: effectiveLimit }).map((_, idx) => {
                     const pid = deck[idx];
                     if (!pid) {
                       return (
                         <div
                           key={idx}
-                          className="flex h-20 items-center justify-center rounded-lg border border-dashed border-stone-700 bg-stone-950/60 text-xs text-stone-600 font-mono-nums"
+                          className={`flex ${device.isMobileUI ? 'h-16' : 'h-20'} items-center justify-center rounded-lg border border-dashed border-stone-700 bg-stone-950/60 text-xs text-stone-600 font-mono-nums`}
                         >
                           {idx + 1}
                         </div>
@@ -263,10 +263,10 @@ export function SeedSelect({
                           disabled={isLockedMode}
                           onClick={() => togglePlant(pid)}
                           aria-label={`Quitar ${def.name}`}
-                          className="flex h-20 w-full flex-col items-center justify-between rounded-lg border border-emerald-500/70 bg-stone-800 p-1.5 hover:bg-stone-700 disabled:hover:bg-stone-800"
+                          className={`flex ${device.isMobileUI ? 'h-16 p-1' : 'h-20 p-1.5'} w-full flex-col items-center justify-between rounded-lg border border-emerald-500/70 bg-stone-800 hover:bg-stone-700 disabled:hover:bg-stone-800`}
                         >
-                          <PlantThumb plantId={isIm ? imitaterTargetId : pid} size={34} />
-                          <span className="w-full truncate text-center text-[11px] font-semibold text-stone-100">
+                          <PlantThumb plantId={isIm ? imitaterTargetId : pid} size={device.isMobileUI ? 28 : 34} />
+                          <span className="w-full truncate text-center text-[10px] sm:text-[11px] font-semibold text-stone-100">
                             {isIm ? `Imit: ${effDef.name}` : def.name}
                           </span>
                           <span className="text-[10px] font-bold text-amber-300 font-mono-nums">{effDef.cost}</span>

@@ -21,6 +21,7 @@ import {
   renderGameScene,
 } from '../game/renderer';
 import { AppSettings, DEFAULT_SETTINGS, getQualityDpr } from '../game/settings';
+import { useDeviceMode } from '../game/useDeviceMode';
 import {
   CANVAS_H,
   CANVAS_W,
@@ -81,6 +82,7 @@ type ZombieAnimState = 'walk' | 'attack' | 'damage' | 'ability' | 'death';
 
 export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
   const { t } = useI18n();
+  const device = useDeviceMode();
   const [tab, setTab] = useState<'plants' | 'enemies' | 'sandbox'>('plants');
 
   // Tab A (Plants)
@@ -552,7 +554,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
   });
 
   return (
-    <div className="min-h-screen bg-stone-950 px-4 py-3 text-stone-100">
+    <div className={`min-h-[100dvh] bg-stone-950 text-stone-100 ${device.isMobileUI ? 'safe-px safe-py' : 'px-4 py-3'}`}>
       <div className="mx-auto max-w-7xl">
         {/* Header */}
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-800 pb-2.5">
@@ -1172,7 +1174,9 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                     canPlace: sandboxTool === 'plant' && !aimingArtillery && canPlantAt(simRef.current, sandboxPlant, cell.row, cell.col),
                   };
                 }}
-                className="aspect-[16/9] max-h-[calc(100vh-225px)] w-auto max-w-full touch-none rounded-lg"
+                className={`aspect-[16/9] w-auto max-w-full touch-none rounded-lg ${
+                  device.isMobileUI ? 'max-h-[calc(100dvh-175px)]' : 'max-h-[calc(100vh-225px)]'
+                }`}
               />
             </div>
           </div>

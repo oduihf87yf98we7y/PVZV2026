@@ -5,6 +5,7 @@ export interface DeviceMode {
   isMobileViewport: boolean;
   isPortrait: boolean;
   isCompactLandscape: boolean;
+  isMobileUI: boolean;
   supportsHover: boolean;
   viewportWidth: number;
   viewportHeight: number;
@@ -17,6 +18,7 @@ function readDeviceMode(): DeviceMode {
       isMobileViewport: false,
       isPortrait: false,
       isCompactLandscape: false,
+      isMobileUI: false,
       supportsHover: true,
       viewportWidth: 1280,
       viewportHeight: 720,
@@ -31,15 +33,17 @@ function readDeviceMode(): DeviceMode {
   const hasTouch = (navigator.maxTouchPoints ?? 0) > 0 || 'ontouchstart' in window;
 
   const isTouchDevice = coarsePointer || (hasTouch && (anyCoarse || vw < 1100));
-  const isMobileViewport = vw < 900 || vh < 560;
+  const isMobileViewport = vw < 900 || vh <= 540;
   const isPortrait = vh > vw;
-  const isCompactLandscape = !isPortrait && vh <= 520;
+  const isCompactLandscape = !isPortrait && (vh <= 540 || (coarsePointer && vw < 1050));
+  const isMobileUI = isCompactLandscape || isMobileViewport || (coarsePointer && (vh <= 580 || vw < 980));
 
   return {
     isTouchDevice,
     isMobileViewport,
     isPortrait,
     isCompactLandscape,
+    isMobileUI,
     supportsHover,
     viewportWidth: vw,
     viewportHeight: vh,

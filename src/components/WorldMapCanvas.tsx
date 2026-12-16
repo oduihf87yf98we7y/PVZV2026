@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Coins, KeyRound, Lock, Play, ShoppingBag, Sparkles, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Coins, Compass, KeyRound, Lock, Play, ShoppingBag, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useI18n } from '../game/i18n';
 import { PLANTS_DB } from '../game/plantsData';
 import { getWorldTheme } from '../game/renderWorlds';
@@ -1110,10 +1110,13 @@ export function WorldMapCanvas({
   const mapBgSurfaceRef = useRef<OffscreenCanvas | HTMLCanvasElement | null>(null);
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchDistRef = useRef<number | null>(null);
+  const isMobileRef = useRef(device.isMobileUI);
+  isMobileRef.current = device.isMobileUI;
+  const initialZoom = device.isMobileUI ? 0.5 : 0.78;
   const cameraRef = useRef({
-    x: 680,
-    y: 660,
-    zoom: 0.78,
+    x: device.isMobileUI ? 780 : 680,
+    y: 690,
+    zoom: initialZoom,
     targetX: null as number | null,
     targetY: null as number | null,
     vx: 0,
@@ -1125,9 +1128,10 @@ export function WorldMapCanvas({
     dirty: true,
   });
 
-  const [zoomLabel, setZoomLabel] = useState(78);
+  const [zoomLabel, setZoomLabel] = useState(Math.round(initialZoom * 100));
   const [selectedWorld, setSelectedWorld] = useState<WorldDef | null>(null);
   const [unlockPromptWorld, setUnlockPromptWorld] = useState<WorldDef | null>(null);
+  const [showWorldDrawer, setShowWorldDrawer] = useState(false);
 
   const centerOnWorld = (world: WorldDef) => {
     cameraRef.current.targetX = world.mapX;
@@ -1138,7 +1142,8 @@ export function WorldMapCanvas({
   };
 
   const adjustZoom = (delta: number) => {
-    const next = Math.max(0.65, Math.min(1.25, Number((cameraRef.current.zoom + delta).toFixed(2))));
+    const minZoom = isMobileRef.current ? 0.4 : 0.5;
+    const next = Math.max(minZoom, Math.min(1.25, Number((cameraRef.current.zoom + delta).toFixed(2))));
     cameraRef.current.zoom = next;
     cameraRef.current.dirty = true;
     setZoomLabel(Math.round(next * 100));
@@ -1309,30 +1314,34 @@ export function WorldMapCanvas({
           drawWorldLandmark(ctx, w.id, w.mapX, w.mapY - 6, isOpen, w.acc);
 
           // Progress or Lock Corner Pill
+          const pillW = isMobileRef.current ? 36 : 40;
+          const pillH = isMobileRef.current ? 18 : 20;
           ctx.fillStyle = '#0f172a';
           ctx.beginPath();
-          ctx.roundRect(w.mapX + 24, w.mapY - 52, 40, 20, 10);
+          ctx.roundRect(w.mapX + 22, w.mapY - 50, pillW, pillH, 9);
           ctx.fill();
           ctx.strokeStyle = isOpen ? w.acc : '#64748b';
           ctx.lineWidth = 1.6;
           ctx.stroke();
           ctx.fillStyle = isOpen ? '#f8fafc' : '#cbd5e1';
-          ctx.font = 'bold 11px sans-serif';
+          ctx.font = isMobileRef.current ? 'bold 10px sans-serif' : 'bold 11px sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(isOpen ? `${prog}/10` : '🔒', w.mapX + 44, w.mapY - 41);
+          ctx.fillText(isOpen ? `${prog}/10` : '🔒', w.mapX + 22 + pillW / 2, w.mapY - 50 + pillH / 2 + 1);
 
-          // Label plate below island
+          // Label plate below island (slightly tighter on mobile zoomed-out view)
+          const plateW = isMobileRef.current ? 168 : 188;
+          const plateH = isMobileRef.current ? 25 : 30;
           ctx.fillStyle = 'rgba(15,23,42,0.92)';
           ctx.beginPath();
-          ctx.roundRect(w.mapX - 94, w.mapY + 56, 188, 30, 8);
+          ctx.roundRect(w.mapX - plateW / 2, w.mapY + 54, plateW, plateH, 8);
           ctx.fill();
           ctx.strokeStyle = isCompleted ? '#fde047' : isOpen ? w.acc : 'rgba(148,163,184,0.28)';
           ctx.lineWidth = 1.5;
           ctx.stroke();
           ctx.fillStyle = isOpen ? '#f8fafc' : '#94a3b8';
-          ctx.font = 'bold 12px sans-serif';
-          ctx.fillText(w.name, w.mapX, w.mapY + 72);
+          ctx.font = isMobileRef.current ? 'bold 11px sans-serif' : 'bold 12px sans-serif';
+          ctx.fillText(w.name, w.mapX, w.mapY + 54 + plateH / 2 + 1);
           ctx.restore();
         }
 
@@ -1456,76 +1465,207 @@ export function WorldMapCanvas({
     else setUnlockPromptWorld(w);
   };
 
-  const isCompact = device.isCompactLandscape || device.isMobileViewport;
+  const isCompact = device.isMobileUI;
 
   return (
-    <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-slate-950 text-stone-100 select-none">
-      {/* Top Map HUD */}
-      <header
-        className={`z-20 flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 bg-stone-900/95 ${
-          isCompact ? 'px-2.5 py-1.5' : 'px-4 py-3 gap-3'
-        }`}
-      >
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={onBack}
-            className="flex min-h-[44px] items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-800 px-3 py-1.5 text-sm font-medium text-stone-200 hover:bg-stone-700 whitespace-nowrap"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            {t('home')}
-          </button>
-          <div>
-            <h1 className="font-display text-sm font-bold text-white sm:text-lg">
-              {t('mapTitle')}
-            </h1>
-            <p className="text-[11px] sm:text-xs text-stone-400">
-              {t(device.isTouchDevice ? 'mapHintTouch' : 'mapHint', { zoom: zoomLabel, open: unlockedWorlds.length })}
-              {finalTrophyEarned ? ` · ${t('goldenTrophyBadge')}` : ''}
-            </p>
+    <div className="relative flex h-[100dvh] w-[100vw] flex-col overflow-hidden bg-slate-950 text-stone-100 select-none">
+      {/* Top Map HUD: Ultra-thin semi-transparent bar on mobile, full header on desktop */}
+      {isCompact ? (
+        <header
+          className="pointer-events-none absolute top-0 inset-x-0 z-20 flex items-center justify-between gap-1.5 border-b border-stone-800/50 bg-stone-950/65 backdrop-blur-md"
+          style={{
+            paddingTop: 'max(0.25rem, env(safe-area-inset-top))',
+            paddingBottom: '0.25rem',
+            paddingLeft: 'max(0.5rem, env(safe-area-inset-left))',
+            paddingRight: 'max(0.5rem, env(safe-area-inset-right))',
+          }}
+        >
+          <div className="pointer-events-auto flex items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={onBack}
+              className="flex min-h-[38px] items-center gap-1 rounded-lg border border-stone-700/80 bg-stone-900/85 px-2.5 py-1 text-xs font-semibold text-stone-100 hover:bg-stone-800 whitespace-nowrap"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>{t('home')}</span>
+            </button>
+            <div className="flex items-center gap-1.5 rounded-lg border border-stone-800/80 bg-stone-900/75 px-2 py-1 text-[11px] font-semibold text-stone-200 truncate">
+              <span className="font-display font-bold text-white truncate">38 Mundos</span>
+              <span className="text-stone-400 font-mono-nums">{unlockedWorlds.length}/38</span>
+              {finalTrophyEarned && <span>🏆</span>}
+            </div>
           </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-          <div className="flex min-h-[44px] items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-950/50 px-3 py-1.5 text-sm font-bold text-amber-300 font-mono-nums">
-            <Coins className="h-4 w-4 text-amber-400" />
-            <span>{coins}</span>
+          <div className="pointer-events-auto flex items-center gap-1 shrink-0">
+            <div className="flex min-h-[38px] items-center gap-1 rounded-lg border border-amber-400/45 bg-amber-950/65 px-2 py-1 text-[11px] font-bold text-amber-300 font-mono-nums">
+              <Coins className="h-3.5 w-3.5 text-amber-400" />
+              <span>{coins}</span>
+            </div>
+
+            <div
+              data-testid="universal-keys-counter"
+              className="flex min-h-[38px] items-center gap-1 rounded-lg border border-amber-500/45 bg-amber-950/65 px-2 py-1 text-[11px] font-bold text-amber-300 font-mono-nums"
+              title={t('universalKeysLabel')}
+            >
+              <KeyRound className="h-3.5 w-3.5 text-amber-400" />
+              <span>{universalKeys}</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={onOpenShop}
+              aria-label={t('shopShort')}
+              className="flex min-h-[38px] items-center gap-1 rounded-lg border border-amber-500/60 bg-amber-900/75 px-2 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-800/80 whitespace-nowrap"
+            >
+              <ShoppingBag className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{t('shopShort')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowWorldDrawer((v) => !v)}
+              aria-label="Lista de mundos"
+              className={`flex min-h-[38px] items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold whitespace-nowrap transition-colors ${
+                showWorldDrawer
+                  ? 'border-emerald-400 bg-emerald-700/85 text-white'
+                  : 'border-stone-700/80 bg-stone-900/85 text-stone-200 hover:bg-stone-800'
+              }`}
+            >
+              <Compass className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Mundos</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => adjustZoom(-0.15)}
+              aria-label="Alejar mapa"
+              className="flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-stone-700/80 bg-stone-900/85 text-stone-200 hover:bg-stone-800"
+            >
+              <ZoomOut className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => adjustZoom(0.15)}
+              aria-label="Acercar mapa"
+              className="flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-stone-700/80 bg-stone-900/85 text-stone-200 hover:bg-stone-800"
+            >
+              <ZoomIn className="h-3.5 w-3.5" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onOpenShop}
-            className="flex min-h-[44px] items-center gap-1.5 rounded-lg border border-amber-500/60 bg-amber-900/60 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-800/70 whitespace-nowrap"
-          >
-            <ShoppingBag className="h-3.5 w-3.5" />
-            {t('shopShort')}
-          </button>
-          <div
-            data-testid="universal-keys-counter"
-            className="flex min-h-[44px] items-center gap-2 rounded-lg border border-amber-500/50 bg-amber-950/50 px-3 py-1.5 text-xs sm:text-sm font-bold text-amber-300 font-mono-nums"
-          >
-            <KeyRound className="h-4 w-4 text-amber-400" />
-            <span>
-              {t('universalKeysLabel')}: {universalKeys}
-            </span>
+        </header>
+      ) : (
+        <header className="z-20 flex flex-wrap items-center justify-between gap-3 border-b border-stone-800 bg-stone-900/95 px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onBack}
+              className="flex min-h-[44px] items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-800 px-3 py-1.5 text-sm font-medium text-stone-200 hover:bg-stone-700 whitespace-nowrap"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              {t('home')}
+            </button>
+            <div>
+              <h1 className="font-display text-sm font-bold text-white sm:text-lg">
+                {t('mapTitle')}
+              </h1>
+              <p className="text-[11px] sm:text-xs text-stone-400">
+                {t(device.isTouchDevice ? 'mapHintTouch' : 'mapHint', { zoom: zoomLabel, open: unlockedWorlds.length })}
+                {finalTrophyEarned ? ` · ${t('goldenTrophyBadge')}` : ''}
+              </p>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => adjustZoom(-0.15)}
-            aria-label="Alejar mapa"
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-stone-700 bg-stone-800 p-2 text-stone-200 hover:bg-stone-700"
-          >
-            <ZoomOut className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => adjustZoom(0.15)}
-            aria-label="Acercar mapa"
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-stone-700 bg-stone-800 p-2 text-stone-200 hover:bg-stone-700"
-          >
-            <ZoomIn className="h-4 w-4" />
-          </button>
+
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <div className="flex min-h-[44px] items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-950/50 px-3 py-1.5 text-sm font-bold text-amber-300 font-mono-nums">
+              <Coins className="h-4 w-4 text-amber-400" />
+              <span>{coins}</span>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenShop}
+              className="flex min-h-[44px] items-center gap-1.5 rounded-lg border border-amber-500/60 bg-amber-900/60 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-800/70 whitespace-nowrap"
+            >
+              <ShoppingBag className="h-3.5 w-3.5" />
+              {t('shopShort')}
+            </button>
+            <div
+              data-testid="universal-keys-counter"
+              className="flex min-h-[44px] items-center gap-2 rounded-lg border border-amber-500/50 bg-amber-950/50 px-3 py-1.5 text-xs sm:text-sm font-bold text-amber-300 font-mono-nums"
+            >
+              <KeyRound className="h-4 w-4 text-amber-400" />
+              <span>
+                {t('universalKeysLabel')}: {universalKeys}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => adjustZoom(-0.15)}
+              aria-label="Alejar mapa"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-stone-700 bg-stone-800 p-2 text-stone-200 hover:bg-stone-700"
+            >
+              <ZoomOut className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => adjustZoom(0.15)}
+              aria-label="Acercar mapa"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-stone-700 bg-stone-800 p-2 text-stone-200 hover:bg-stone-700"
+            >
+              <ZoomIn className="h-4 w-4" />
+            </button>
+          </div>
+        </header>
+      )}
+
+      {/* Optional Mobile World Quick-Jump Popover (replaces bottom bar so bottom/center map is 100% open) */}
+      {isCompact && showWorldDrawer && (
+        <div
+          className="fixed inset-x-0 z-30 mx-auto max-w-xl px-3"
+          style={{ top: 'calc(max(0.25rem, env(safe-area-inset-top)) + 48px)' }}
+        >
+          <div className="rounded-2xl border border-stone-700 bg-stone-950/92 p-3 shadow-2xl backdrop-blur-md">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-emerald-300 font-display">
+                Ir rápido a un mundo ({unlockedWorlds.length}/38) · Zoom {zoomLabel}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowWorldDrawer(false)}
+                aria-label={t('close')}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-700 bg-stone-800 text-stone-300"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid max-h-[55dvh] grid-cols-2 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-3">
+              {WORLDS_DB.map((w) => {
+                const isOpen = unlockedWorlds.includes(w.id);
+                const isDone = completedWorlds.includes(w.id);
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => {
+                      setShowWorldDrawer(false);
+                      openWorld(w.id);
+                    }}
+                    className={`flex min-h-[40px] items-center gap-2 rounded-lg border px-2 py-1.5 text-left text-[11px] font-semibold transition-colors ${
+                      isDone
+                        ? 'border-amber-400/70 bg-amber-950/50 text-amber-200'
+                        : isOpen
+                        ? 'border-emerald-500/50 bg-emerald-950/45 text-emerald-100'
+                        : 'border-stone-800 bg-stone-900/80 text-stone-400'
+                    }`}
+                  >
+                    <WorldQuickIcon arch={w.arch} color={isOpen ? w.acc : '#94a3b8'} />
+                    <span className="truncate flex-1">{w.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
-      </header>
+      )}
 
       {/* Giant 5400x1500 Interactive Canvas */}
       <div className="relative flex-1 overflow-hidden">
@@ -1541,48 +1681,48 @@ export function WorldMapCanvas({
         />
       </div>
 
-      {/* Bottom Quick-Jump Iconic Bar (Zero World Numbers) */}
-      <nav
-        aria-label="Salto rápido a los mundos"
-        className={`z-20 flex items-center gap-1.5 overflow-x-auto border-t border-stone-800 bg-stone-900/95 px-3 ${
-          isCompact ? 'py-1.5' : 'py-2'
-        }`}
-      >
-        {WORLDS_DB.map((w) => {
-          const isOpen = unlockedWorlds.includes(w.id);
-          const isDone = completedWorlds.includes(w.id);
-          return (
-            <button
-              key={w.id}
-              type="button"
-              onClick={() => openWorld(w.id)}
-              title={w.name}
-              aria-label={w.name}
-              className={`flex shrink-0 items-center justify-center rounded-md border transition-colors ${
-                device.isTouchDevice ? 'min-h-[44px] min-w-[44px] h-11 w-11' : 'h-8 w-8'
-              } ${
-                isDone
-                  ? 'border-amber-400 bg-amber-950/60 text-amber-200'
-                  : isOpen
-                  ? 'border-emerald-500/60 bg-emerald-950/60 text-emerald-200 hover:bg-emerald-900/70'
-                  : 'border-stone-700 bg-stone-800/80 text-stone-400 hover:bg-stone-700'
-              }`}
-            >
-              <WorldQuickIcon arch={w.arch} color={isOpen ? w.acc : '#94a3b8'} />
-            </button>
-          );
-        })}
-      </nav>
+      {/* Bottom Quick-Jump Iconic Bar (Desktop only — hidden on mobile so map stays 100% unobstructed) */}
+      {!isCompact && (
+        <nav
+          aria-label="Salto rápido a los mundos"
+          className="z-20 flex items-center gap-1.5 overflow-x-auto border-t border-stone-800 bg-stone-900/95 px-3 py-2"
+        >
+          {WORLDS_DB.map((w) => {
+            const isOpen = unlockedWorlds.includes(w.id);
+            const isDone = completedWorlds.includes(w.id);
+            return (
+              <button
+                key={w.id}
+                type="button"
+                onClick={() => openWorld(w.id)}
+                title={w.name}
+                aria-label={w.name}
+                className={`flex shrink-0 items-center justify-center rounded-md border transition-colors ${
+                  device.isTouchDevice ? 'min-h-[44px] min-w-[44px] h-11 w-11' : 'h-8 w-8'
+                } ${
+                  isDone
+                    ? 'border-amber-400 bg-amber-950/60 text-amber-200'
+                    : isOpen
+                    ? 'border-emerald-500/60 bg-emerald-950/60 text-emerald-200 hover:bg-emerald-900/70'
+                    : 'border-stone-700 bg-stone-800/80 text-stone-400 hover:bg-stone-700'
+                }`}
+              >
+                <WorldQuickIcon arch={w.arch} color={isOpen ? w.acc : '#94a3b8'} />
+              </button>
+            );
+          })}
+        </nav>
+      )}
 
       {/* World 10-Level Selector Modal */}
       {selectedWorld && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-label={selectedWorld.name}
         >
-          <div className="w-full max-w-2xl rounded-2xl border border-stone-700 bg-stone-900 p-6 shadow-2xl">
+          <div className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto rounded-2xl border border-stone-700 bg-stone-900 p-4 sm:p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-4 border-b border-stone-800 pb-4">
               <div>
                 <div className="text-xs font-semibold text-emerald-400">

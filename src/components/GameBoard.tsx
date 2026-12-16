@@ -555,46 +555,75 @@ export function GameBoard({
     }
   };
 
-  const isCompact = device.isCompactLandscape || device.isMobileViewport;
+  const isCompact = device.isMobileUI;
 
   return (
-    <div className="fixed inset-0 h-[100dvh] w-[100vw] overflow-hidden bg-stone-950 text-stone-100 select-none">
-      {/* Fullscreen Garden Canvas Stage */}
-      <canvas
-        ref={canvasRef}
-        data-testid="battle-canvas"
-        onPointerMove={handleCanvasMove}
-        onPointerDown={handleCanvasPointerDown}
-        onPointerUp={() => {
-          // Release transient hover after touch lift so ghost preview does not stick
-        }}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          cancelPendingMetalSwap(simRef.current);
-          setAimingArtillery(null);
-          setSelectedSlot(null);
-          setShovelActive(false);
-          setPlantFoodActive(false);
-          syncHud();
-        }}
-        className="block h-full w-full touch-none"
-      />
+    <div className="fixed inset-0 h-[100dvh] w-[100vw] overflow-hidden bg-gradient-to-b from-stone-950 via-emerald-950/30 to-stone-950 text-stone-100 select-none">
+      {/* Garden Canvas Stage: Fullscreen on Desktop, Scaled ~20% Out & Safe-Area Framed on Mobile */}
+      <div
+        className={isCompact ? 'flex h-full w-full items-center justify-center' : 'h-full w-full'}
+        style={
+          isCompact
+            ? {
+                paddingTop: 'calc(max(0.25rem, env(safe-area-inset-top)) + 44px)',
+                paddingBottom: 'calc(max(0.25rem, env(safe-area-inset-bottom)) + 40px)',
+                paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
+                paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
+              }
+            : undefined
+        }
+      >
+        <canvas
+          ref={canvasRef}
+          data-testid="battle-canvas"
+          onPointerMove={handleCanvasMove}
+          onPointerDown={handleCanvasPointerDown}
+          onPointerUp={() => {
+            // Release transient hover after touch lift so ghost preview does not stick
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            cancelPendingMetalSwap(simRef.current);
+            setAimingArtillery(null);
+            setSelectedSlot(null);
+            setShovelActive(false);
+            setPlantFoodActive(false);
+            syncHud();
+          }}
+          className={
+            isCompact
+              ? 'block aspect-[16/9] max-h-full max-w-full w-auto h-full touch-none rounded-xl border border-stone-800/80 shadow-2xl'
+              : 'block h-full w-full touch-none'
+          }
+        />
+      </div>
 
       {/* Minimal Floating Top-Left HUD: Sun, Coins & Single-Row Seed/Conveyor Bar */}
       <div
-        className={`pointer-events-none fixed z-20 flex items-center gap-1.5 sm:gap-2 ${
-          isCompact ? 'top-1.5 left-1.5 right-14' : 'top-3 left-3 right-18'
-        }`}
+        className="pointer-events-none fixed z-20 flex items-center gap-1.5 sm:gap-2"
+        style={
+          isCompact
+            ? {
+                top: 'max(0.25rem, env(safe-area-inset-top))',
+                left: 'max(0.5rem, env(safe-area-inset-left))',
+                right: 'calc(max(0.5rem, env(safe-area-inset-right)) + 46px)',
+              }
+            : {
+                top: '0.75rem',
+                left: '0.75rem',
+                right: '4.5rem',
+              }
+        }
       >
-        <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
+        <div className="pointer-events-auto flex shrink-0 items-center gap-1">
           {!hud.isConveyor && (
             <div
-              className={`flex items-center gap-1 rounded-xl border border-amber-400/50 bg-stone-950/80 backdrop-blur-sm font-mono-nums shadow-lg ${
-                isCompact ? 'min-h-[44px] px-2.5 py-1' : 'min-h-[44px] px-3 py-1.5'
+              className={`flex items-center gap-1 rounded-xl border border-amber-400/50 bg-stone-950/85 backdrop-blur-sm font-mono-nums shadow-lg ${
+                isCompact ? 'h-10 px-2 py-0.5' : 'min-h-[44px] px-3 py-1.5'
               }`}
             >
-              <Sun className="h-4 w-4 text-amber-300 shrink-0" />
-              <span data-testid="hud-sun" className="text-sm font-bold text-amber-200">
+              <Sun className={`${isCompact ? 'h-3.5 w-3.5' : 'h-4 w-4'} text-amber-300 shrink-0`} />
+              <span data-testid="hud-sun" className={`${isCompact ? 'text-xs' : 'text-sm'} font-bold text-amber-200`}>
                 {hud.sun}
               </span>
             </div>
@@ -602,16 +631,20 @@ export function GameBoard({
 
           <div
             data-testid="hud-coins"
-            className={`flex items-center gap-1 rounded-xl border border-amber-500/40 bg-stone-950/80 backdrop-blur-sm font-mono-nums shadow-lg ${
-              isCompact ? 'min-h-[44px] px-2 py-1' : 'min-h-[44px] px-2.5 py-1.5'
+            className={`flex items-center gap-1 rounded-xl border border-amber-500/40 bg-stone-950/85 backdrop-blur-sm font-mono-nums shadow-lg ${
+              isCompact ? 'h-10 px-2 py-0.5' : 'min-h-[44px] px-2.5 py-1.5'
             }`}
           >
-            <Coins className="h-4 w-4 text-amber-400 shrink-0" />
-            <span className="text-xs font-bold text-amber-300">{coins}</span>
+            <Coins className={`${isCompact ? 'h-3.5 w-3.5' : 'h-4 w-4'} text-amber-400 shrink-0`} />
+            <span className={`${isCompact ? 'text-[11px]' : 'text-xs'} font-bold text-amber-300`}>{coins}</span>
           </div>
         </div>
 
-        <div className="pointer-events-auto flex min-w-0 flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-stone-700/70 bg-stone-950/75 p-1 backdrop-blur-sm shadow-lg">
+        <div
+          className={`pointer-events-auto flex min-w-0 flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar rounded-xl border border-stone-700/70 bg-stone-950/80 backdrop-blur-sm shadow-lg ${
+            isCompact ? 'p-0.5' : 'p-1'
+          }`}
+        >
           {hud.isConveyor ? (
             <>
               <span className="px-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-300 shrink-0">
@@ -633,14 +666,14 @@ export function GameBoard({
                         setPlantFoodActive(false);
                       }}
                       title={`${def.name} (${t('freeLabel')})`}
-                      className={`flex min-h-[44px] min-w-[44px] shrink-0 flex-col items-center justify-center rounded-lg border p-1 transition-colors ${
-                        isCompact ? 'h-11 w-11' : 'h-12 w-12'
+                      className={`flex shrink-0 flex-col items-center justify-center rounded-lg border p-0.5 transition-colors ${
+                        isCompact ? 'h-9 w-9 min-h-[38px] min-w-[38px]' : 'min-h-[44px] min-w-[44px] h-12 w-12 p-1'
                       } ${
                         active ? 'border-emerald-400 bg-emerald-950' : 'border-stone-700 bg-stone-800/90 hover:border-stone-500'
                       }`}
                     >
-                      <PlantThumb plantId={pid} size={isCompact ? 24 : 28} />
-                      <span className="text-[9px] font-bold text-emerald-300 leading-none">{t('freeLabel')}</span>
+                      <PlantThumb plantId={pid} size={isCompact ? 21 : 28} />
+                      <span className="text-[8px] font-bold text-emerald-300 leading-none">{t('freeLabel')}</span>
                     </button>
                   );
                 })
@@ -667,8 +700,8 @@ export function GameBoard({
                     setPlantFoodActive(false);
                   }}
                   title={showKeyHints ? `${def.name} (${cost} soles) [${idx + 1}]` : `${def.name} (${cost} soles)`}
-                  className={`relative flex min-h-[44px] min-w-[44px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-lg border p-1 transition-colors ${
-                    isCompact ? 'h-11 w-12' : 'h-13 w-14'
+                  className={`relative flex shrink-0 flex-col items-center justify-between overflow-hidden rounded-lg border transition-colors ${
+                    isCompact ? 'h-9 w-10 min-h-[38px] min-w-[40px] p-0.5' : 'min-h-[44px] min-w-[44px] h-13 w-14 p-1'
                   } ${
                     active
                       ? 'border-emerald-400 bg-emerald-950'
@@ -688,8 +721,10 @@ export function GameBoard({
                       {idx + 1}
                     </span>
                   )}
-                  <PlantThumb plantId={slot.plantId} size={isCompact ? 24 : 28} />
-                  <span className="text-[10px] font-bold text-amber-300 font-mono-nums leading-none">{cost}</span>
+                  <PlantThumb plantId={slot.plantId} size={isCompact ? 21 : 28} />
+                  <span className={`${isCompact ? 'text-[9px]' : 'text-[10px]'} font-bold text-amber-300 font-mono-nums leading-none`}>
+                    {cost}
+                  </span>
                 </button>
               );
             })
@@ -699,9 +734,18 @@ export function GameBoard({
 
       {/* Minimal Floating Top-Right Pause Button + Optional Zomboss HP Bar */}
       <div
-        className={`fixed z-20 flex flex-col items-end gap-2 ${
-          isCompact ? 'top-1.5 right-1.5' : 'top-3 right-3'
-        }`}
+        className="fixed z-20 flex flex-col items-end gap-1.5"
+        style={
+          isCompact
+            ? {
+                top: 'max(0.25rem, env(safe-area-inset-top))',
+                right: 'max(0.5rem, env(safe-area-inset-right))',
+              }
+            : {
+                top: '0.75rem',
+                right: '0.75rem',
+              }
+        }
       >
         <button
           type="button"
@@ -711,21 +755,23 @@ export function GameBoard({
             syncHud();
           }}
           aria-label={hud.phase === 'paused' ? t('resumeBtn') : t('pauseTitle')}
-          className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-stone-600/80 bg-stone-950/80 p-2.5 text-stone-100 backdrop-blur-sm shadow-lg transition-colors hover:bg-stone-800"
+          className={`flex items-center justify-center rounded-xl border border-stone-600/80 bg-stone-950/85 text-stone-100 backdrop-blur-sm shadow-lg transition-colors hover:bg-stone-800 ${
+            isCompact ? 'h-10 w-10 min-h-[40px] min-w-[40px] p-2' : 'min-h-[44px] min-w-[44px] p-2.5'
+          }`}
         >
-          {hud.phase === 'paused' ? <Play className="h-5 w-5" /> : <Pause className="h-5 w-5" />}
+          {hud.phase === 'paused' ? <Play className="h-4 w-4 sm:h-5 sm:w-5" /> : <Pause className="h-4 w-4 sm:h-5 sm:w-5" />}
         </button>
 
         {hud.zombossHp !== null && (
           <div
             data-testid="zomboss-hp-bar"
-            className="pointer-events-none w-56 sm:w-68 rounded-xl border border-rose-500/70 bg-stone-950/85 p-2 backdrop-blur-sm shadow-lg"
+            className="pointer-events-none w-48 sm:w-68 rounded-xl border border-rose-500/70 bg-stone-950/85 p-1.5 sm:p-2 backdrop-blur-sm shadow-lg"
           >
-            <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-rose-300">
-              <span className="truncate">{hud.zombossName} · Fase {hud.zombossPhase}/3</span>
-              <span className="shrink-0 font-mono-nums">{hud.zombossHp} / {hud.zombossMaxHp}</span>
+            <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-bold text-rose-300">
+              <span className="truncate">{hud.zombossName} · F{hud.zombossPhase}/3</span>
+              <span className="shrink-0 font-mono-nums">{hud.zombossHp}/{hud.zombossMaxHp}</span>
             </div>
-            <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-stone-800">
+            <div className="mt-1 h-1.5 sm:h-2 w-full overflow-hidden rounded-full bg-stone-800">
               <div
                 className="h-full bg-rose-500 transition-all duration-150"
                 style={{ width: `${Math.max(0, Math.min(100, (hud.zombossHp / Math.max(1, hud.zombossMaxHp)) * 100))}%` }}
@@ -737,9 +783,18 @@ export function GameBoard({
 
       {/* Minimal Floating Bottom-Left Tools: Nutriente & Pala */}
       <div
-        className={`fixed z-20 flex items-center gap-2 ${
-          isCompact ? 'bottom-1.5 left-1.5' : 'bottom-3 left-3'
-        }`}
+        className="fixed z-20 flex items-center gap-1.5"
+        style={
+          isCompact
+            ? {
+                bottom: 'max(0.25rem, env(safe-area-inset-bottom))',
+                left: 'max(0.5rem, env(safe-area-inset-left))',
+              }
+            : {
+                bottom: '0.75rem',
+                left: '0.75rem',
+              }
+        }
       >
         <button
           type="button"
@@ -749,13 +804,15 @@ export function GameBoard({
             setSelectedSlot(null);
             setShovelActive(false);
           }}
-          className={`flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold backdrop-blur-sm shadow-lg whitespace-nowrap transition-colors ${
+          className={`flex items-center gap-1 rounded-xl border font-bold backdrop-blur-sm shadow-lg whitespace-nowrap transition-colors ${
+            isCompact ? 'min-h-[38px] px-2.5 py-1 text-[11px]' : 'min-h-[44px] min-w-[44px] gap-1.5 px-3 py-2 text-xs'
+          } ${
             plantFoodActive
               ? 'border-emerald-400 bg-emerald-600/95 text-white'
-              : 'border-emerald-600/60 bg-stone-950/80 text-emerald-300 hover:bg-emerald-950/85 disabled:opacity-40'
+              : 'border-emerald-600/60 bg-stone-950/85 text-emerald-300 hover:bg-emerald-950/85 disabled:opacity-40'
           }`}
         >
-          <Sparkles className="h-4 w-4 shrink-0" />
+          <Sparkles className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
           <span>
             {t('nutrient')} ({hud.plantFood}/3)
           </span>
@@ -769,15 +826,17 @@ export function GameBoard({
             setPlantFoodActive(false);
           }}
           title={goldenShovel ? t('goldenShovel') : t('shovel')}
-          className={`flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold backdrop-blur-sm shadow-lg whitespace-nowrap transition-colors ${
+          className={`flex items-center gap-1 rounded-xl border font-bold backdrop-blur-sm shadow-lg whitespace-nowrap transition-colors ${
+            isCompact ? 'min-h-[38px] px-2.5 py-1 text-[11px]' : 'min-h-[44px] min-w-[44px] gap-1.5 px-3 py-2 text-xs'
+          } ${
             shovelActive
               ? 'border-rose-400 bg-rose-600/95 text-white'
               : goldenShovel
-              ? 'border-amber-400/70 bg-stone-950/80 text-amber-200 hover:bg-amber-950/80'
-              : 'border-stone-600/70 bg-stone-950/80 text-stone-200 hover:bg-stone-800/90'
+              ? 'border-amber-400/70 bg-stone-950/85 text-amber-200 hover:bg-amber-950/80'
+              : 'border-stone-600/70 bg-stone-950/85 text-stone-200 hover:bg-stone-800/90'
           }`}
         >
-          <Shovel className="h-4 w-4 shrink-0" />
+          <Shovel className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
           <span>
             {goldenShovel ? t('goldenShovel') : t('shovel')}
             {showKeyHints ? ' (Q)' : ''}
@@ -787,20 +846,31 @@ export function GameBoard({
 
       {/* Minimal Floating Bottom-Right Level & Wave Progress Capsule */}
       <div
-        className={`pointer-events-none fixed z-20 flex flex-col items-end gap-1 rounded-xl border border-stone-700/70 bg-stone-950/75 px-3 py-1.5 backdrop-blur-sm shadow-lg ${
-          isCompact ? 'bottom-1.5 right-1.5' : 'bottom-3 right-3'
+        className={`pointer-events-none fixed z-20 flex flex-col items-end gap-0.5 rounded-xl border border-stone-700/70 bg-stone-950/80 backdrop-blur-sm shadow-lg ${
+          isCompact ? 'px-2.5 py-1' : 'px-3 py-1.5 gap-1'
         }`}
+        style={
+          isCompact
+            ? {
+                bottom: 'max(0.25rem, env(safe-area-inset-bottom))',
+                right: 'max(0.5rem, env(safe-area-inset-right))',
+              }
+            : {
+                bottom: '0.75rem',
+                right: '0.75rem',
+              }
+        }
       >
-        <div className="flex items-center gap-2 text-[11px] font-semibold text-stone-200">
-          <span className="max-w-[160px] truncate sm:max-w-none">{level.worldName}</span>
-          <span className="text-stone-400 font-mono-nums">Nv. {level.levelNum}/10</span>
+        <div className={`flex items-center gap-1.5 font-semibold text-stone-200 ${isCompact ? 'text-[10px]' : 'text-[11px] gap-2'}`}>
+          <span className="max-w-[125px] truncate sm:max-w-none">{level.worldName}</span>
+          <span className="text-stone-400 font-mono-nums">Nv.{level.levelNum}/10</span>
           {level.levelMode === 'save_our_seeds' && (
-            <span className="text-emerald-300">· Prot: {hud.protectedCount}</span>
+            <span className="text-emerald-300">· Prot:{hud.protectedCount}</span>
           )}
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-[10px] text-stone-400">{t('waveProgress')}</span>
-          <div className="h-1.5 w-24 sm:w-32 overflow-hidden rounded-full bg-stone-800">
+        <div className="flex items-center gap-1.5">
+          <span className="text-[9px] sm:text-[10px] text-stone-400">{t('waveProgress')}</span>
+          <div className="h-1.5 w-20 sm:w-32 overflow-hidden rounded-full bg-stone-800">
             <div
               className="h-full bg-emerald-500 transition-all duration-300"
               style={{ width: `${hud.progressPct}%` }}
@@ -837,7 +907,7 @@ export function GameBoard({
 
       {/* Manual Artillery / Ability Aim Banner */}
       {aimingArtillery && (
-        <div className="pointer-events-none fixed top-16 left-1/2 z-30 -translate-x-1/2 rounded-xl border border-rose-400 bg-rose-950/90 px-4 py-1.5 text-center text-xs font-bold text-rose-100 shadow-lg backdrop-blur-sm">
+        <div className="pointer-events-none fixed top-12 sm:top-16 left-1/2 z-30 -translate-x-1/2 rounded-xl border border-rose-400 bg-rose-950/90 px-3 py-1 text-center text-[11px] sm:text-xs font-bold text-rose-100 shadow-lg backdrop-blur-sm whitespace-nowrap">
           Modo mira (
           {aimingArtillery.kind === 'banana_launcher'
             ? 'Lanzaplátanos'
@@ -864,8 +934,8 @@ export function GameBoard({
 
       {/* Last Stand Prep Banner */}
       {hud.planningPhase && hud.phase === 'playing' && (
-        <div className="fixed top-16 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-amber-400/70 bg-stone-900/95 px-4 py-2 shadow-xl backdrop-blur-sm">
-          <span className="text-xs font-bold text-amber-300">
+        <div className="fixed top-12 sm:top-16 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2.5 rounded-xl border border-amber-400/70 bg-stone-900/95 px-3 py-1.5 shadow-xl backdrop-blur-sm">
+          <span className="text-[11px] sm:text-xs font-bold text-amber-300 whitespace-nowrap">
             {t('lastStandPrep', { sun: hud.sun })}
           </span>
           <button
@@ -875,7 +945,7 @@ export function GameBoard({
               startLastStandBattle(simRef.current);
               syncHud();
             }}
-            className="min-h-[44px] rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-emerald-500"
+            className="min-h-[38px] sm:min-h-[44px] rounded-lg bg-emerald-600 px-3 sm:px-4 py-1 text-xs font-bold text-white hover:bg-emerald-500 whitespace-nowrap"
           >
             {t('toBattle')}
           </button>
@@ -884,14 +954,14 @@ export function GameBoard({
 
       {/* Centered Pause Modal */}
       {hud.phase === 'paused' && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-sm rounded-2xl border border-stone-700 bg-stone-900 p-5 sm:p-6 text-center shadow-2xl">
-            <h2 className="font-display text-2xl font-bold text-white">{t('pauseTitle')}</h2>
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-3 sm:p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm max-h-[92dvh] overflow-y-auto rounded-2xl border border-stone-700 bg-stone-900 p-4 sm:p-6 text-center shadow-2xl">
+            <h2 className="font-display text-xl sm:text-2xl font-bold text-white">{t('pauseTitle')}</h2>
             <p className="mt-1 text-xs sm:text-sm text-stone-400">
               {level.worldName} · Nv. {level.levelNum}/10 ·{' '}
               {level.timeOfDay === 'day' ? 'Día' : level.timeOfDay === 'twilight' ? 'Crepúsculo' : 'Noche'}
             </p>
-            <div className="mt-4 flex flex-col gap-2">
+            <div className="mt-3 sm:mt-4 flex flex-col gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -978,24 +1048,24 @@ export function GameBoard({
 
       {/* Victory Overlay */}
       {hud.phase === 'victory' && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-emerald-500/60 bg-stone-900 p-6 text-center shadow-2xl">
-            <h2 className="font-display text-3xl font-bold text-emerald-400">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-3 sm:p-4">
+          <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-2xl border border-emerald-500/60 bg-stone-900 p-4 sm:p-6 text-center shadow-2xl">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-emerald-400">
               {level.isFinalGameBattle ? t('championTitle') : t('victoryTitle')}
             </h2>
-            <p className="mt-1 text-sm text-stone-300">
+            <p className="mt-1 text-xs sm:text-sm text-stone-300">
               Completaste {level.worldName} — Nivel {level.levelNum}
             </p>
 
             {(level.isFinalGameBattle || victoryOutcome?.unlockedFinalTrophy) && (
-              <div className="mt-4 space-y-1 rounded-xl border border-yellow-400/70 bg-yellow-950/50 p-3 text-xs text-yellow-200">
+              <div className="mt-3 space-y-1 rounded-xl border border-yellow-400/70 bg-yellow-950/50 p-3 text-xs text-yellow-200">
                 <div className="text-sm font-bold text-yellow-300">TROFEO DORADO PVZ V2026 VERSIÓN 1.0</div>
                 <p>¡Derrotaste al Zombot Fortaleza Asedio en el Reino Medieval y completaste los 380 niveles de la campaña!</p>
               </div>
             )}
 
             {victoryOutcome && (
-              <div className="mt-4 space-y-1 rounded-xl border border-amber-500/40 bg-amber-950/40 p-3 text-xs text-amber-200">
+              <div className="mt-3 space-y-1 rounded-xl border border-amber-500/40 bg-amber-950/40 p-2.5 text-xs text-amber-200">
                 <div className="flex items-center justify-center gap-1.5 text-sm font-bold text-amber-300 font-mono-nums">
                   <Coins className="h-4 w-4 text-amber-400" />
                   <span>+{victoryOutcome.totalCoinsAwarded} monedas ganadas</span>
@@ -1007,11 +1077,11 @@ export function GameBoard({
             )}
 
             {victoryOutcome?.awardedPlant && (
-              <div className="mt-3 flex items-center justify-center gap-3 rounded-xl border border-emerald-500/40 bg-emerald-950/50 p-3">
-                <PlantThumb plantId={victoryOutcome.awardedPlant} size={46} />
+              <div className="mt-3 flex items-center justify-center gap-3 rounded-xl border border-emerald-500/40 bg-emerald-950/50 p-2.5">
+                <PlantThumb plantId={victoryOutcome.awardedPlant} size={42} />
                 <div className="text-left">
                   <div className="text-xs font-bold text-emerald-300">¡Nueva Planta Desbloqueada!</div>
-                  <div className="text-base font-bold text-white">
+                  <div className="text-sm sm:text-base font-bold text-white">
                     {PLANTS_DB[victoryOutcome.awardedPlant].name}
                   </div>
                 </div>
@@ -1019,17 +1089,17 @@ export function GameBoard({
             )}
 
             {(victoryOutcome?.awardedKey || victoryOutcome?.awardedSecondKey) && (
-              <div className="mt-3 flex items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-amber-950/60 p-3 font-bold text-amber-300">
+              <div className="mt-3 flex items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-amber-950/60 p-2.5 font-bold text-amber-300">
                 <KeyRound className="h-5 w-5 text-amber-400" />
                 <span>+1 Llave Universal obtenida</span>
               </div>
             )}
 
-            <div className="mt-6 flex justify-center gap-3">
+            <div className="mt-4 sm:mt-6 flex justify-center gap-3">
               <button
                 type="button"
                 onClick={restartLevel}
-                className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-stone-700 bg-stone-800 px-4 py-2.5 text-sm font-semibold text-stone-200 hover:bg-stone-700"
+                className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-stone-700 bg-stone-800 px-4 py-2 text-sm font-semibold text-stone-200 hover:bg-stone-700"
               >
                 <RotateCcw className="h-4 w-4" />
                 {t('replayBtn')}
@@ -1037,7 +1107,7 @@ export function GameBoard({
               <button
                 type="button"
                 onClick={onExitToMap}
-                className="min-h-[44px] rounded-xl bg-emerald-600 px-6 py-2.5 text-sm font-bold text-white hover:bg-emerald-500"
+                className="min-h-[44px] rounded-xl bg-emerald-600 px-6 py-2 text-sm font-bold text-white hover:bg-emerald-500"
               >
                 {t('continueMapBtn')}
               </button>
@@ -1048,22 +1118,22 @@ export function GameBoard({
 
       {/* Game Over Overlay */}
       {hud.phase === 'gameover' && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-rose-500/60 bg-stone-900 p-6 text-center shadow-2xl">
-            <h2 className="font-display text-3xl font-bold text-rose-400">{t('defeatTitle')}</h2>
-            <p className="mt-2 text-sm text-stone-300">{t('defeatSub')}</p>
-            <div className="mt-6 flex justify-center gap-3">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-3 sm:p-4">
+          <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-2xl border border-rose-500/60 bg-stone-900 p-5 sm:p-6 text-center shadow-2xl">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-rose-400">{t('defeatTitle')}</h2>
+            <p className="mt-2 text-xs sm:text-sm text-stone-300">{t('defeatSub')}</p>
+            <div className="mt-5 flex justify-center gap-3">
               <button
                 type="button"
                 onClick={onExitToMap}
-                className="min-h-[44px] rounded-xl border border-stone-700 bg-stone-800 px-4 py-2.5 text-sm font-semibold text-stone-200 hover:bg-stone-700"
+                className="min-h-[44px] rounded-xl border border-stone-700 bg-stone-800 px-4 py-2 text-sm font-semibold text-stone-200 hover:bg-stone-700"
               >
                 {t('backToMapBtn')}
               </button>
               <button
                 type="button"
                 onClick={restartLevel}
-                className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-rose-600 px-6 py-2.5 text-sm font-bold text-white hover:bg-rose-500"
+                className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-rose-600 px-6 py-2 text-sm font-bold text-white hover:bg-rose-500"
               >
                 <RotateCcw className="h-4 w-4" />
                 {t('retryBtn')}

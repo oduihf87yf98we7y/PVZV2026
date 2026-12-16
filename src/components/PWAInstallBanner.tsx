@@ -4,18 +4,55 @@ import { useI18n } from '../game/i18n';
 
 interface PWAInstallBannerProps {
   visible: boolean;
+  compact?: boolean;
   onInstall: () => void;
   onDismiss: () => void;
 }
 
 export const PWAInstallBanner: React.FC<PWAInstallBannerProps> = ({
   visible,
+  compact = false,
   onInstall,
   onDismiss,
 }) => {
   const { t } = useI18n();
 
   if (!visible) return null;
+
+  if (compact) {
+    return (
+      <div
+        data-testid="pwa-install-banner"
+        className="w-full rounded-xl border border-emerald-400/70 bg-emerald-950/90 px-3 py-2 shadow-lg backdrop-blur-sm flex items-center justify-between gap-2"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <Smartphone size={16} className="shrink-0 text-emerald-300" />
+          <span className="font-display font-bold text-xs text-emerald-100 truncate">
+            {t('pwaBannerTitle')}
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={onInstall}
+            data-testid="pwa-install-now-btn"
+            className="flex min-h-[36px] items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-stone-950 font-display font-bold text-[11px] cursor-pointer whitespace-nowrap"
+          >
+            <Download size={12} />
+            {t('installAppBtn')}
+          </button>
+          <button
+            type="button"
+            onClick={onDismiss}
+            data-testid="pwa-later-btn"
+            className="min-h-[36px] px-2 py-1 rounded-lg bg-stone-800 hover:bg-stone-700 border border-stone-600 text-stone-300 text-[11px] cursor-pointer whitespace-nowrap"
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
