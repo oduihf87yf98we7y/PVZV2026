@@ -5,7 +5,26 @@ import { WORLDS_BY_ID, WORLDS_DB, getWorldLevelReward } from './worldsData';
 
 export const SAVE_KEY = 'pvz_v2026_save_v1';
 export const RESET_MIGRATION_FLAG = 'pvz_v2026_reset_v3';
+export const TUTORIAL_COMPLETED_KEY = 'tutorialCompleted';
 const LEGACY_KEYS = ['pvz_v2026_beta_save_v1', 'pvz_v2026_save_v2'];
+
+function safeReadTutorialCompletedFlag(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(TUTORIAL_COMPLETED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function safeWriteTutorialCompletedFlag(done: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (done) localStorage.setItem(TUTORIAL_COMPLETED_KEY, 'true');
+    else localStorage.removeItem(TUTORIAL_COMPLETED_KEY);
+  } catch {
+    // Ignore storage unavailability
+  }
+}
 
 export const INITIAL_STARTER_PLANTS: PlantId[] = [
   'sunflower',
@@ -275,7 +294,8 @@ export function loadAndMigrateSave(): SaveData {
         typeof parsed.dailyStreak === 'number' && parsed.dailyStreak >= 1 && parsed.dailyStreak <= 7
           ? Math.floor(parsed.dailyStreak)
           : 1,
-      lastClaimDate: typeof parsed.lastClaimDate === 'string' ? parsed.lastClaimDate : '',
+      lastClaimDate:
+        typeof parsed.lastClaimDate === 'string' ? parsed.lastClaimDate.trim().slice(0, 10) : '',
       unlockedSlots,
       unlockedWorlds,
       completedWorlds: WORLDS_DB.map((w) => w.id).filter((id) => completedSet.has(id)),
@@ -289,6 +309,8 @@ export function loadAndMigrateSave(): SaveData {
       finalTrophyEarned,
       sandboxUnlockAll: Boolean(parsed.sandboxUnlockAll ?? parsed.unlockAllTestMode),
       muted: Boolean(parsed.muted),
+      tutorialCompleted: Boolean(parsed.tutorialCompleted) || safeReadTutorialCompletedFlag(),
+      tutorialRewardClaimed: Boolean(parsed.tutorialRewardClaimed),
     };
 
     if (fromLegacy || parsed.version !== '1.0') {
@@ -328,6 +350,30 @@ export function saveDeckSlot(save: SaveData, slotIndex: number, deck: PlantId[])
     version: '1.0',
     savedDecks: nextDecks,
   };
+}
+
+export function isTutorialCompleted(save: SaveData): boolean {
+  return Boolean(save.tutorialCompleted) || safeReadTutorialCompletedFlag();
+}
+
+export function markTutorialCompleted(
+  save: SaveData,
+  opts?: { grantReward?: boolean },
+): { nextSave: SaveData; awardedCoins: number; awardedKeys: number } {
+  const shouldReward = Boolean(opts?.grantReward && !save.tutorialRewardClaimed);
+  const awardedCoins = shouldReward ? 100 : 0;
+  const awardedKeys = shouldReward ? 1 : 0;
+  safeWriteTutorialCompletedFlag(true);
+  const nextSave: SaveData = {
+    ...save,
+    version: '1.0',
+    coins: save.coins + awardedCoins,
+    universalKeys: save.universalKeys + awardedKeys,
+    tutorialCompleted: true,
+    tutorialRewardClaimed: Boolean(save.tutorialRewardClaimed || shouldReward),
+  };
+  saveGameData(nextSave);
+  return { nextSave, awardedCoins, awardedKeys };
 }
 
 export function getEffectiveUnlockedPlants(save: SaveData): PlantId[] {
@@ -530,15 +576,17 @@ export function getDailyStreakStatus(
   nextClaimDay: number;
   alreadyClaimedToday: boolean;
 } {
-  if (save.lastClaimDate === todayStr) {
+  const normalizedToday = todayStr.trim().slice(0, 10);
+  const normalizedLast = (save.lastClaimDate || '').trim().slice(0, 10);
+  if (normalizedLast === normalizedToday) {
     return {
       canClaim: false,
       nextClaimDay: Math.max(1, Math.min(7, save.dailyStreak)),
       alreadyClaimedToday: true,
     };
   }
-  const todayMs = parseDateUTC(todayStr);
-  const lastMs = save.lastClaimDate ? parseDateUTC(save.lastClaimDate) : null;
+  const todayMs = parseDateUTC(normalizedToday);
+  const lastMs = normalizedLast ? parseDateUTC(normalizedLast) : null;
   if (todayMs !== null && lastMs !== null) {
     const diffDays = Math.round((todayMs - lastMs) / 86400000);
     if (diffDays === 1) {

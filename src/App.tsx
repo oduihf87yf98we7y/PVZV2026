@@ -10,6 +10,7 @@ import { SaveBackupModal } from './components/SaveBackupModal';
 import { SeedSelect } from './components/SeedSelect';
 import { SettingsModal } from './components/SettingsModal';
 import { TitleScreen } from './components/TitleScreen';
+import { TutorialBoard } from './components/TutorialBoard';
 import { WorldMapCanvas } from './components/WorldMapCanvas';
 import { ZombBox } from './components/ZombBox';
 import { soundEngine } from './game/audio';
@@ -26,8 +27,11 @@ import {
   getEffectiveUnlockedWorlds,
   getStarterSunBonus,
   hasGoldenShovel,
+  isTutorialCompleted,
   loadAndMigrateSave,
+  markTutorialCompleted,
   purchaseShopItem,
+  safeWriteTutorialCompletedFlag,
   saveDeckSlot,
   saveGameData,
   unlockCreatorPlantFromDay7,
@@ -36,7 +40,7 @@ import {
 import { PlantId, SaveData, ShopItemId } from './game/types';
 import { buildLevelConfig } from './game/worldsData';
 
-type Screen = 'title' | 'map' | 'seed_select' | 'battle' | 'almanac' | 'zombbox' | 'shop';
+type Screen = 'title' | 'map' | 'seed_select' | 'battle' | 'tutorial' | 'almanac' | 'zombbox' | 'shop';
 
 export default function App() {
   const [save, setSave] = useState<SaveData>(() => {
@@ -96,12 +100,17 @@ export default function App() {
     saveSettings(settings);
   }, [settings]);
 
-  // Support optional ?autostart=1 for automated testing
+  // Auto-start 3-level tutorial for brand-new players (unless ?autostart=1 test flag is active)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1' && screen === 'title') {
       setBattleDeck(unlockedPlants.slice(0, Math.min(maxSlots, unlockedPlants.length)));
       setScreen('battle');
+      return;
+    }
+    const hasAnyProgress = Object.values(save.worldProgress).some((lv) => lv > 0);
+    if (!isTutorialCompleted(save) && !hasAnyProgress && screen === 'title') {
+      setScreen('tutorial');
     }
   }, []);
 
@@ -118,12 +127,15 @@ export default function App() {
   };
 
   const handleResetSave = () => {
+    safeWriteTutorialCompletedFlag(false);
     setSave({
       ...DEFAULT_SAVE,
       unlockedPlants: [...DEFAULT_SAVE.unlockedPlants],
       purchasedShopItems: [],
       unlockedWorlds: [...DEFAULT_SAVE.unlockedWorlds],
       muted: save.muted,
+      tutorialCompleted: false,
+      tutorialRewardClaimed: false,
     });
   };
 
@@ -171,15 +183,43 @@ export default function App() {
   };
 
   const handleClaimDaily = () => {
-    const res = claimDailyStreakReward(save);
+    const current = saveRef.current;
+    const res = claimDailyStreakReward(current);
     if (res.claimed) {
-      soundEngine.playKeyUnlock();
+      saveRef.current = res.nextSave;
+      saveGameData(res.nextSave);
       setSave(res.nextSave);
+      try {
+        soundEngine.playKeyUnlock();
+      } catch {
+        // Ignore audio restrictions on mobile browsers
+      }
       if (res.pendingDay7PlantChoice) {
         setShowDailyStreak(false);
         setShowDay7PlantChoice(true);
       }
     }
+  };
+
+  const handleCompleteTutorial = () => {
+    const res = markTutorialCompleted(saveRef.current, { grantReward: true });
+    saveRef.current = res.nextSave;
+    setSave(res.nextSave);
+    if (res.awardedKeys > 0) {
+      try {
+        soundEngine.playKeyUnlock();
+      } catch {
+        // Ignore audio restrictions
+      }
+    }
+    setScreen('map');
+  };
+
+  const handleSkipTutorial = () => {
+    const res = markTutorialCompleted(saveRef.current, { grantReward: false });
+    saveRef.current = res.nextSave;
+    setSave(res.nextSave);
+    setScreen('title');
   };
 
   const handleBuyShopItem = (itemId: ShopItemId) => {
@@ -221,6 +261,7 @@ export default function App() {
           onOpenDailyStreak={() => setShowDailyStreak(true)}
           onOpenAlmanac={() => setScreen('almanac')}
           onOpenZombBox={() => setScreen('zombbox')}
+          onStartTutorial={() => setScreen('tutorial')}
           onOpenOptions={() => setShowSettings(true)}
         />
       )}
@@ -284,6 +325,15 @@ export default function App() {
         />
       )}
 
+      {screen === 'tutorial' && (
+        <TutorialBoard
+          settings={settings}
+          alreadyRewarded={Boolean(save.tutorialRewardClaimed)}
+          onComplete={handleCompleteTutorial}
+          onSkip={handleSkipTutorial}
+        />
+      )}
+
       {screen === 'almanac' && (
         <Almanac
           unlockedPlants={unlockedPlants}
@@ -324,6 +374,7 @@ export default function App() {
           onToggleUnlockAll={handleToggleUnlockAll}
           onImportSave={(nextSave) => setSave(nextSave)}
           onResetSave={handleResetSave}
+          onReplayTutorial={() => setScreen('tutorial')}
           onClose={() => setShowSettings(false)}
         />
       )}

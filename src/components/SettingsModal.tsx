@@ -4,6 +4,7 @@ import {
   ClipboardCopy,
   Download,
   Globe,
+  GraduationCap,
   RotateCcw,
   Sliders,
   Smartphone,
@@ -36,6 +37,7 @@ interface SettingsModalProps {
   onToggleUnlockAll: () => void;
   onImportSave: (nextSave: SaveData) => void;
   onResetSave: () => void;
+  onReplayTutorial?: () => void;
   onClose: () => void;
 }
 
@@ -52,6 +54,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleUnlockAll,
   onImportSave,
   onResetSave,
+  onReplayTutorial,
   onClose,
 }) => {
   const { t } = useI18n();
@@ -399,6 +402,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {save.sandboxUnlockAll ? t('on') : t('off')}
               </button>
             </div>
+
+            {onReplayTutorial && (
+              <div className="flex items-center justify-between gap-3 border-t border-stone-800 pt-3">
+                <div>
+                  <div className="text-xs font-semibold text-amber-300">Tutorial Interactivo (3 Niveles)</div>
+                  <div className="text-[11px] text-stone-400">
+                    Repite la guía paso a paso de soles, pala, defensa y nutrientes.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="settings-replay-tutorial-btn"
+                  onClick={() => {
+                    onClose();
+                    onReplayTutorial();
+                  }}
+                  className="shrink-0 flex min-h-[38px] items-center gap-1.5 rounded-lg border border-amber-400/60 bg-amber-950/70 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-900/70 cursor-pointer"
+                >
+                  <GraduationCap className="h-3.5 w-3.5" />
+                  <span>Repetir Tutorial</span>
+                </button>
+              </div>
+            )}
 
             <div className="flex items-center justify-between gap-3">
               <div>

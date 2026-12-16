@@ -1,13 +1,11 @@
-const CACHE_NAME = 'pvz-v2026-cache-v4';
+const CACHE_NAME = 'pvz-v2026-cache-v5';
 const SHELL_URLS = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/pwa-192x192.png',
-  '/pwa-512x512.png',
-  '/pwa-maskable-512x512.png',
+  '/icon-192.png',
+  '/icon-512.png',
   '/apple-touch-icon.png',
-  '/icon-192.svg',
 ];
 
 self.addEventListener('install', (event) => {

@@ -1435,4 +1435,6 @@ export interface SaveData {
   finalTrophyEarned?: boolean;
   sandboxUnlockAll: boolean;
   muted: boolean;
+  tutorialCompleted?: boolean;
+  tutorialRewardClaimed?: boolean;
 }

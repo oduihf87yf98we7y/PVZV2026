@@ -7,6 +7,7 @@ import {
   Download,
   FileJson,
   FlaskConical,
+  GraduationCap,
   KeyRound,
   Play,
   QrCode,
@@ -49,6 +50,7 @@ interface TitleScreenProps {
   onOpenDailyStreak: () => void;
   onOpenAlmanac: () => void;
   onOpenZombBox: () => void;
+  onStartTutorial: () => void;
   onOpenOptions: () => void;
 }
 
@@ -76,6 +78,7 @@ export function TitleScreen({
   onOpenDailyStreak,
   onOpenAlmanac,
   onOpenZombBox,
+  onStartTutorial,
   onOpenOptions,
 }: TitleScreenProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -378,16 +381,27 @@ export function TitleScreen({
                 <span className="truncate max-w-full">Respaldo</span>
               </button>
 
-              <button
-                type="button"
-                data-testid="open-mobile-qr-btn"
-                onClick={onOpenMobileQr}
-                className="col-span-3 flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-emerald-400/45 bg-stone-900/85 px-3 py-1.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-950/70 active:scale-[0.98] transition"
-              >
-                <Smartphone className="h-3.5 w-3.5 text-emerald-400" />
-                <QrCode className="h-3.5 w-3.5 text-emerald-300" />
-                <span>Jugar en Celular (QR / Enlace)</span>
-              </button>
+              <div className="col-span-3 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-testid="open-tutorial-btn"
+                  onClick={onStartTutorial}
+                  className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-amber-400/50 bg-stone-900/90 px-2.5 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-950/60 active:scale-[0.98] transition cursor-pointer"
+                >
+                  <GraduationCap className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+                  <span className="truncate">Tutorial (3 Nv.)</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="open-mobile-qr-btn"
+                  onClick={onOpenMobileQr}
+                  className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-emerald-400/45 bg-stone-900/85 px-2.5 py-1.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-950/70 active:scale-[0.98] transition cursor-pointer"
+                >
+                  <Smartphone className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                  <QrCode className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
+                  <span className="truncate">Celular (QR)</span>
+                </button>
+              </div>
             </nav>
           </main>
 
@@ -562,25 +576,34 @@ export function TitleScreen({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <button
+                type="button"
+                data-testid="open-tutorial-btn"
+                onClick={onStartTutorial}
+                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-stone-900/90 px-3 py-2.5 text-xs font-bold text-amber-200 transition-colors hover:bg-amber-950/60 whitespace-nowrap cursor-pointer"
+              >
+                <GraduationCap className="h-4 w-4 text-amber-300 shrink-0" />
+                <span>Tutorial (3 Nv.)</span>
+              </button>
               <button
                 type="button"
                 data-testid="open-mobile-qr-btn"
                 onClick={onOpenMobileQr}
-                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-emerald-400/50 bg-stone-900/90 px-4 py-2.5 text-xs font-bold text-emerald-200 transition-colors hover:bg-emerald-950/70 whitespace-nowrap cursor-pointer"
+                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-emerald-400/50 bg-stone-900/90 px-3 py-2.5 text-xs font-bold text-emerald-200 transition-colors hover:bg-emerald-950/70 whitespace-nowrap cursor-pointer"
               >
-                <Smartphone className="h-4 w-4 text-emerald-400" />
-                <QrCode className="h-3.5 w-3.5 text-emerald-300" />
+                <Smartphone className="h-4 w-4 text-emerald-400 shrink-0" />
+                <QrCode className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
                 <span>📱 Jugar en Celular</span>
               </button>
               <button
                 type="button"
                 data-testid="open-save-backup-btn"
                 onClick={onOpenSaveBackup}
-                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-sky-400/50 bg-stone-900/90 px-4 py-2.5 text-xs font-bold text-sky-200 transition-colors hover:bg-sky-950/70 whitespace-nowrap cursor-pointer"
+                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-sky-400/50 bg-stone-900/90 px-3 py-2.5 text-xs font-bold text-sky-200 transition-colors hover:bg-sky-950/70 whitespace-nowrap cursor-pointer"
               >
-                <FileJson className="h-4 w-4 text-sky-400" />
-                <span>💾 Descargar Juego / Respaldo</span>
+                <FileJson className="h-4 w-4 text-sky-400 shrink-0" />
+                <span>💾 Respaldo</span>
               </button>
             </div>
           </nav>

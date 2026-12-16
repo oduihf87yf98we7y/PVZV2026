@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ChevronDown,
+  ChevronUp,
   Infinity as InfinityIcon,
+  Layers,
   Pause,
   Play,
   RotateCcw,
@@ -106,6 +109,10 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
   const [sandboxEnemy, setSandboxEnemy] = useState<BaseZombieId | WorldExtraZombieId | GargantuarId | ZombotId>('boxer_zombie');
   const [sandboxPlantSearch, setSandboxPlantSearch] = useState('');
   const [sandboxEnemySearch, setSandboxEnemySearch] = useState('');
+  const [sandboxPlantGroup, setSandboxPlantGroup] = useState<'all' | PlantGroup>('all');
+  const [sandboxEnemyFilter, setSandboxEnemyFilter] = useState<'all' | 'base_special' | 'world_special' | 'gargantuars' | 'zombots'>('all');
+  const [sandboxPickerOpen, setSandboxPickerOpen] = useState<boolean>(false);
+  const [sandboxPickerKind, setSandboxPickerKind] = useState<'plants' | 'enemies'>('plants');
   const [sandboxRow, setSandboxRow] = useState<number | 'random'>(2);
   const [infiniteSun, setInfiniteSun] = useState<boolean>(true);
   const [sandboxSpeed, setSandboxSpeed] = useState<number>(1);
@@ -124,6 +131,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
   );
   const sandboxCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const hoverRef = useRef<HoverInfo | null>(null);
+  const sandboxDirtyRef = useRef<boolean>(true);
 
   const [sandboxImitaterTarget, setSandboxImitaterTarget] = useState<PlantId>('peashooter');
   const [aimingArtillery, setAimingArtillery] = useState<{
@@ -134,27 +142,42 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
 
   const sandboxPlantsList = useMemo(() => {
     const q = normalizeSearchText(sandboxPlantSearch);
-    if (!q) return PLANT_ORDER;
     return PLANT_ORDER.filter((id) => {
       const def = PLANTS_DB[id];
-      return (
-        normalizeSearchText(def.name).includes(q) ||
-        normalizeSearchText(def.role).includes(q)
-      );
+      if (sandboxPlantGroup !== 'all' && def.group !== sandboxPlantGroup) return false;
+      if (!q) return true;
+      return normalizeSearchText(def.name).includes(q) || normalizeSearchText(def.role).includes(q);
     });
-  }, [sandboxPlantSearch]);
+  }, [sandboxPlantSearch, sandboxPlantGroup]);
+
+  const sandboxEnemiesPool = useMemo(() => {
+    if (sandboxEnemyFilter === 'base_special') return ORIGINAL_BASE_SPECIAL_ORDER;
+    if (sandboxEnemyFilter === 'world_special') return WORLD_SPECIAL_ORDER;
+    if (sandboxEnemyFilter === 'gargantuars') return WORLD_GARGANTUAR_ORDER;
+    if (sandboxEnemyFilter === 'zombots') return WORLD_ZOMBOT_ORDER;
+    return SELECTABLE_ENEMY_ORDER;
+  }, [sandboxEnemyFilter]);
 
   const sandboxEnemiesList = useMemo(() => {
     const q = normalizeSearchText(sandboxEnemySearch);
-    if (!q) return SELECTABLE_ENEMY_ORDER;
-    return SELECTABLE_ENEMY_ORDER.filter((id) => {
+    if (!q) return sandboxEnemiesPool;
+    return sandboxEnemiesPool.filter((id) => {
       const def = ALL_ENEMIES_DB[id];
       return (
         normalizeSearchText(def.name).includes(q) ||
         normalizeSearchText(def.specialSummary).includes(q)
       );
     });
-  }, [sandboxEnemySearch]);
+  }, [sandboxEnemySearch, sandboxEnemiesPool]);
+
+  const syncSandboxStatsNow = () => {
+    const sim = simRef.current;
+    let aliveCount = 0;
+    for (let zi = 0; zi < sim.zombies.length; zi++) {
+      if (!sim.zombies[zi].isDead) aliveCount++;
+    }
+    setSandboxStats({ sun: sim.sun, zombies: aliveCount, killed: sim.zombiesKilled });
+  };
 
   useEffect(() => {
     if (sandboxPlantsList.length > 0 && !sandboxPlantsList.includes(sandboxPlant)) {
@@ -181,6 +204,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
           cancelPendingMetalSwap(simRef.current);
         }
         setAimingArtillery(null);
+        sandboxDirtyRef.current = true;
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -299,7 +323,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
     return () => cancelAnimationFrame(raf);
   }, [tab, inspectedEnemy, enemyAnim, settings.quality]);
 
-  // Sandbox 5x9 Simulation Loop
+  // Sandbox 5x9 Simulation Loop (with immediate dirty redraw even while paused)
   useEffect(() => {
     if (tab !== 'sandbox') return;
     const canvas = sandboxCanvasRef.current;
@@ -311,25 +335,23 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
     const dpr = getQualityDpr(settings.quality);
     canvas.width = CANVAS_W * dpr;
     canvas.height = CANVAS_H * dpr;
-    let pausedFrameDrawn = false;
+    sandboxDirtyRef.current = true;
 
     const loop = (now: number) => {
-      const rawDt = (now - lastTs) / 1000;
+      const rawDt = Math.min(0.1, (now - lastTs) / 1000);
       lastTs = now;
       const sim = simRef.current;
 
-      if (sandboxPaused && pausedFrameDrawn) {
+      if (sandboxPaused && !sandboxDirtyRef.current) {
         raf = requestAnimationFrame(loop);
         return;
       }
 
       if (!sandboxPaused) {
-        pausedFrameDrawn = false;
         sim.simulationSpeed = sandboxSpeed;
         stepSimulation(sim, rawDt);
-      } else {
-        pausedFrameDrawn = true;
       }
+      sandboxDirtyRef.current = false;
 
       const ctx = canvas.getContext('2d');
       if (ctx) {
@@ -370,6 +392,8 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
       selectedPlants: PLANT_ORDER.slice(0, 8),
       infiniteSun,
     });
+    sandboxDirtyRef.current = true;
+    syncSandboxStatsNow();
   };
 
   const toggleInfiniteSun = () => {
@@ -377,7 +401,8 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
     setInfiniteSun(next);
     simRef.current.infiniteSun = next;
     simRef.current.sun = next ? 9999 : 500;
-    setSandboxStats((s) => ({ ...s, sun: simRef.current.sun }));
+    sandboxDirtyRef.current = true;
+    syncSandboxStatsNow();
   };
 
   const spawnSandboxWave = (count: number) => {
@@ -386,6 +411,8 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
       const row = sandboxRow === 'random' ? Math.floor(Math.random() * ROWS) : sandboxRow;
       spawnZombie(sim, sandboxEnemy, row, CANVAS_W - 24 - (i % 3) * 28);
     }
+    sandboxDirtyRef.current = true;
+    syncSandboxStatsNow();
   };
 
   const handleSandboxClick = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -397,10 +424,16 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
     const cell = pixelToGrid(pos.x, pos.y);
     if (!cell) return;
 
+    const markUpdated = () => {
+      sandboxDirtyRef.current = true;
+      syncSandboxStatsNow();
+    };
+
     if (aimingArtillery) {
       if (aimingArtillery.kind === 'metal_lettuce') {
         executeMetalLettuceSwap(sim, cell.row, cell.col);
         setAimingArtillery(null);
+        markUpdated();
         return;
       }
       if (aimingArtillery.kind === 'cob_cannon') {
@@ -417,6 +450,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
         activateMechaPeaClone(sim, aimingArtillery.row, aimingArtillery.col, cell.row, cell.col);
       }
       setAimingArtillery(null);
+      markUpdated();
       return;
     }
 
@@ -424,6 +458,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
       const spawnPt = gridToPixel(cell.row, cell.col);
       spawnZombie(sim, sandboxEnemy, cell.row, spawnPt.x);
       spawnParticles(sim, spawnPt.x, spawnPt.y, '#94a3b8', 8, 65);
+      markUpdated();
       return;
     }
 
@@ -449,12 +484,14 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
 
     if (sandboxTool === 'shovel') {
       shovelAt(sim, cell.row, cell.col);
+      markUpdated();
       return;
     }
 
     if (sandboxTool === 'pf') {
       sim.plantFood = 3;
       triggerPlantFood(sim, cell.row, cell.col);
+      markUpdated();
       return;
     }
 
@@ -472,6 +509,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
           slotIndex: -1,
         };
         setAimingArtillery({ row: cell.row, col: cell.col, kind: 'metal_lettuce' });
+        markUpdated();
       }
       return;
     }
@@ -485,6 +523,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
       (existing.cobCooldown ?? 0) <= 0
     ) {
       setAimingArtillery({ row: cell.row, col: cell.col, kind: existing.id });
+      markUpdated();
       return;
     }
     if (
@@ -493,14 +532,19 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
       (sim.infiniteSun || sim.sun >= 50)
     ) {
       setAimingArtillery({ row: cell.row, col: cell.col, kind: 'mecha_pea' });
+      markUpdated();
       return;
     }
     if (existing?.id === 'holly_barrier' && existing.charges > 0) {
       setAimingArtillery({ row: cell.row, col: cell.col, kind: 'holly_barrier' });
+      markUpdated();
       return;
     }
     if (existing && PLANTS_DB[existing.id]?.clickableAbility) {
-      if (triggerPlantClickAbility(sim, cell.row, cell.col)) return;
+      if (triggerPlantClickAbility(sim, cell.row, cell.col)) {
+        markUpdated();
+        return;
+      }
     }
 
     if (canPlantAt(sim, sandboxPlant, cell.row, cell.col)) {
@@ -513,6 +557,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
       if (sandboxPlant === 'tile_turnip') {
         sim.grid[cell.row][cell.col].hasPowerTile = true;
         sim.tileTurnipsUsed += 1;
+        markUpdated();
         return;
       }
       if (sandboxPlant === 'imitater') {
@@ -525,6 +570,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
       if (sandboxPlant === 'glacier_shroom') {
         applyGlacierFrostTiles(sim, inst);
       }
+      markUpdated();
     }
   };
 
@@ -554,28 +600,36 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
   });
 
   return (
-    <div className={`min-h-[100dvh] bg-stone-950 text-stone-100 ${device.isMobileUI ? 'safe-px safe-py' : 'px-4 py-3'}`}>
-      <div className="mx-auto max-w-7xl">
+    <div
+      className={`min-h-[100dvh] bg-stone-950 text-stone-100 flex flex-col ${
+        tab === 'sandbox' ? 'h-[100dvh] overflow-hidden' : ''
+      } ${device.isMobileUI ? 'safe-px safe-py' : 'px-4 py-3'}`}
+    >
+      <div className={`mx-auto w-full max-w-7xl ${tab === 'sandbox' ? 'flex flex-1 min-h-0 flex-col' : ''}`}>
         {/* Header */}
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-800 pb-2.5">
-          <div className="flex items-center gap-3">
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-stone-800 pb-2">
+          <div className="flex items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={onBack}
-              className="flex items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-900 px-3.5 py-2 text-sm font-medium text-stone-200 hover:bg-stone-800"
+              className="flex min-h-[40px] items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-900 px-3 py-1.5 text-xs sm:text-sm font-medium text-stone-200 hover:bg-stone-800 cursor-pointer"
             >
               <ArrowLeft className="h-4 w-4" />
               {t('home')}
             </button>
             <div>
-              <h1 className="text-2xl font-bold font-display text-amber-300">{t('zombBoxTitle')}</h1>
-              <p className="text-xs text-stone-400">
-                PVZ V2026 VERSIÓN 1.0 · {PLANT_ORDER.length} {t('plantsLabel')} · {SELECTABLE_ENEMY_ORDER.length} {t('enemiesLabel')} · Sandbox 5×9 (∞)
-              </p>
+              <h1 className="text-base sm:text-2xl font-bold font-display text-amber-300 leading-tight">
+                {t('zombBoxTitle')}
+              </h1>
+              {!device.isMobileUI && (
+                <p className="text-xs text-stone-400">
+                  PVZ V2026 VERSIÓN 1.0 · {PLANT_ORDER.length} {t('plantsLabel')} · {SELECTABLE_ENEMY_ORDER.length} {t('enemiesLabel')} · Sandbox 5×9 (∞)
+                </p>
+              )}
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-1.5 sm:gap-2">
             {(
               [
                 ['plants', `A · ${t('plantsLabel')} (${PLANT_ORDER.length})`],
@@ -587,7 +641,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                 key={k}
                 type="button"
                 onClick={() => setTab(k)}
-                className={`rounded-lg px-4 py-2 text-xs font-bold transition-colors ${
+                className={`min-h-[38px] rounded-lg px-3 sm:px-4 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
                   tab === k
                     ? 'bg-amber-500 text-stone-950'
                     : 'border border-stone-700 bg-stone-900 text-stone-300 hover:text-white'
@@ -601,7 +655,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
 
         {/* PESTAÑA A — PLANTAS */}
         {tab === 'plants' && (
-          <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
             <div className="lg:col-span-2 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap gap-1.5">
@@ -620,7 +674,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                       key={g}
                       type="button"
                       onClick={() => setPlantGroup(g)}
-                      className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+                      className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer ${
                         plantGroup === g
                           ? 'border-emerald-400 bg-emerald-950 text-emerald-200'
                           : 'border-stone-800 bg-stone-900 text-stone-400'
@@ -631,18 +685,22 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                   ))}
                 </div>
                 <div className="relative">
-                  <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-stone-500" />
+                  <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-stone-500" />
                   <input
                     type="search"
                     value={plantQuery}
                     onChange={(e) => setPlantQuery(e.target.value)}
                     placeholder="Buscar planta..."
-                    className="rounded-lg border border-stone-700 bg-stone-900 py-1.5 pl-8 pr-3 text-xs text-white"
+                    className="min-h-[36px] rounded-lg border border-stone-700 bg-stone-900 py-1.5 pl-8 pr-3 text-xs text-white"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 max-h-[560px] overflow-y-auto pr-1">
+              <div
+                className={`grid grid-cols-2 gap-2 sm:grid-cols-4 overflow-y-auto overscroll-contain touch-pan-y pr-1 ${
+                  device.isMobileUI ? 'max-h-[48dvh]' : 'max-h-[560px]'
+                }`}
+              >
                 {filteredPlants.map((id) => {
                   const def = PLANTS_DB[id];
                   return (
@@ -650,7 +708,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                       key={id}
                       type="button"
                       onClick={() => setInspectedPlant(id)}
-                      className={`flex items-center gap-2 rounded-xl border p-2 text-left ${
+                      className={`flex min-h-[48px] items-center gap-2 rounded-xl border p-2 text-left cursor-pointer ${
                         inspectedPlant === id
                           ? 'border-emerald-400 bg-emerald-950/60'
                           : 'border-stone-800 bg-stone-900 hover:bg-stone-800'
@@ -667,11 +725,11 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
               </div>
             </div>
 
-            <aside className="rounded-2xl border border-stone-800 bg-stone-900 p-4 space-y-4">
+            <aside className="rounded-2xl border border-stone-800 bg-stone-900 p-4 space-y-3">
               <canvas
                 ref={plantStageRef}
                 className="w-full rounded-xl border border-stone-800"
-                style={{ height: 220 }}
+                style={{ height: device.isMobileUI ? 160 : 220 }}
               />
               <div className="flex flex-wrap gap-1.5">
                 {(
@@ -694,7 +752,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                       }
                       setPlantAnim(st);
                     }}
-                    className={`rounded-md px-2.5 py-1 text-xs font-bold ${
+                    className={`min-h-[34px] rounded-md px-2.5 py-1 text-xs font-bold cursor-pointer ${
                       plantAnim === st ? 'bg-emerald-600 text-white' : 'bg-stone-800 text-stone-300'
                     }`}
                   >
@@ -724,7 +782,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
 
         {/* PESTAÑA B — ENEMIGOS */}
         {tab === 'enemies' && (
-          <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
             <div className="lg:col-span-2 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap gap-1.5">
@@ -741,7 +799,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                       key={f}
                       type="button"
                       onClick={() => setEnemyFilter(f)}
-                      className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+                      className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer ${
                         enemyFilter === f
                           ? 'border-rose-400 bg-rose-950 text-rose-200'
                           : 'border-stone-800 bg-stone-900 text-stone-400'
@@ -752,18 +810,22 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                   ))}
                 </div>
                 <div className="relative">
-                  <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-stone-500" />
+                  <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-stone-500" />
                   <input
                     type="search"
                     value={enemyQuery}
                     onChange={(e) => setEnemyQuery(e.target.value)}
                     placeholder="Buscar enemigo..."
-                    className="rounded-lg border border-stone-700 bg-stone-900 py-1.5 pl-8 pr-3 text-xs text-white"
+                    className="min-h-[36px] rounded-lg border border-stone-700 bg-stone-900 py-1.5 pl-8 pr-3 text-xs text-white"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 max-h-[560px] overflow-y-auto pr-1">
+              <div
+                className={`grid grid-cols-2 gap-2 sm:grid-cols-4 overflow-y-auto overscroll-contain touch-pan-y pr-1 ${
+                  device.isMobileUI ? 'max-h-[48dvh]' : 'max-h-[560px]'
+                }`}
+              >
                 {filteredEnemies.map((id) => {
                   const def = ALL_ENEMIES_DB[id];
                   return (
@@ -771,7 +833,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                       key={id}
                       type="button"
                       onClick={() => setInspectedEnemy(id)}
-                      className={`flex items-center gap-2 rounded-xl border p-2 text-left ${
+                      className={`flex min-h-[48px] items-center gap-2 rounded-xl border p-2 text-left cursor-pointer ${
                         inspectedEnemy === id
                           ? 'border-rose-400 bg-rose-950/60'
                           : 'border-stone-800 bg-stone-900 hover:bg-stone-800'
@@ -790,11 +852,11 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
               </div>
             </div>
 
-            <aside className="rounded-2xl border border-stone-800 bg-stone-900 p-4 space-y-4">
+            <aside className="rounded-2xl border border-stone-800 bg-stone-900 p-4 space-y-3">
               <canvas
                 ref={enemyStageRef}
                 className="w-full rounded-xl border border-stone-800"
-                style={{ height: 220 }}
+                style={{ height: device.isMobileUI ? 160 : 220 }}
               />
               <div className="flex flex-wrap gap-1.5">
                 {(
@@ -810,7 +872,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                     key={st}
                     type="button"
                     onClick={() => setEnemyAnim(st)}
-                    className={`rounded-md px-2.5 py-1 text-xs font-bold ${
+                    className={`min-h-[34px] rounded-md px-2.5 py-1 text-xs font-bold cursor-pointer ${
                       enemyAnim === st ? 'bg-rose-600 text-white' : 'bg-stone-800 text-stone-300'
                     }`}
                   >
@@ -832,48 +894,100 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
           </div>
         )}
 
-        {/* PESTAÑA C — SANDBOX 5×9 */}
+        {/* PESTAÑA C — SANDBOX 5×9 (Móvil + Escritorio Responsive) */}
         {tab === 'sandbox' && (
-          <div className="mt-2.5 space-y-2">
-            {/* Sandbox Controls Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-800 bg-stone-900 p-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="text-xs font-semibold text-stone-400">
-                  Mundo ({WORLDS_DB.length}):
-                  <select
-                    aria-label="Selector de mundo sandbox"
-                    value={sandboxWorldId}
-                    onChange={(e) => switchSandboxWorld(e.target.value)}
-                    className="ml-1.5 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-xs text-white"
-                  >
-                    {WORLDS_DB.map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.index}. {w.name} ({w.timeOfDay})
-                      </option>
-                    ))}
-                  </select>
-                </label>
+          <div className="relative mt-2 flex flex-1 min-h-0 flex-col gap-1.5">
+            {/* Compact Primary Toolbar Row */}
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-xl border border-stone-800 bg-stone-900/95 p-1.5 sm:p-2">
+              {/* Left: Active Plant & Enemy Quick Buttons + World + Sim Controls */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="zombbox-open-plant-drawer"
+                  onClick={() => {
+                    setSandboxPickerKind('plants');
+                    setSandboxPickerOpen((open) => (sandboxPickerKind === 'plants' ? !open : true));
+                  }}
+                  className={`flex min-h-[38px] items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-bold cursor-pointer ${
+                    sandboxTool === 'plant'
+                      ? 'border-emerald-400 bg-emerald-950/80 text-emerald-100'
+                      : 'border-stone-700 bg-stone-950 text-stone-200'
+                  }`}
+                >
+                  <PlantThumb plantId={sandboxPlant} size={24} />
+                  <span className="max-w-[92px] sm:max-w-[130px] truncate">{PLANTS_DB[sandboxPlant].name}</span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="zombbox-open-zombie-drawer"
+                  onClick={() => {
+                    setSandboxPickerKind('enemies');
+                    setSandboxPickerOpen((open) => (sandboxPickerKind === 'enemies' ? !open : true));
+                  }}
+                  className={`flex min-h-[38px] items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-bold cursor-pointer ${
+                    sandboxTool === 'zombie'
+                      ? 'border-rose-400 bg-rose-950/80 text-rose-100'
+                      : 'border-stone-700 bg-stone-950 text-stone-200'
+                  }`}
+                >
+                  <ZombieThumb enemyId={sandboxEnemy} size={24} />
+                  <span className="max-w-[92px] sm:max-w-[130px] truncate">{ALL_ENEMIES_DB[sandboxEnemy].name}</span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="zombbox-toggle-picker-btn"
+                  onClick={() => setSandboxPickerOpen((v) => !v)}
+                  className="flex min-h-[38px] items-center gap-1 rounded-lg border border-amber-400/60 bg-amber-950/70 px-2.5 py-1 text-xs font-bold text-amber-200 hover:bg-amber-900/70 cursor-pointer"
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Catálogo</span>
+                  {sandboxPickerOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                </button>
+
+                <select
+                  aria-label="Selector de mundo sandbox"
+                  value={sandboxWorldId}
+                  onChange={(e) => switchSandboxWorld(e.target.value)}
+                  className="min-h-[38px] max-w-[155px] sm:max-w-[200px] rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-xs text-white"
+                >
+                  {WORLDS_DB.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.index}. {w.name}
+                    </option>
+                  ))}
+                </select>
 
                 <button
                   type="button"
                   onClick={toggleInfiniteSun}
-                  className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold ${
+                  className={`flex min-h-[38px] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
                     infiniteSun
                       ? 'border-amber-400 bg-amber-500 text-stone-950'
                       : 'border-stone-700 bg-stone-800 text-stone-200'
                   }`}
                 >
-                  <InfinityIcon className="h-4 w-4" />
-                  SOLES INFINITOS: {infiniteSun ? '∞' : sandboxStats.sun}
+                  <InfinityIcon className="h-3.5 w-3.5" />
+                  <span>{infiniteSun ? '∞' : sandboxStats.sun}</span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setSandboxPaused((p) => !p)}
-                  className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-800 px-3 py-1.5 text-xs font-bold text-stone-200"
+                  onClick={() => {
+                    setSandboxPaused((p) => !p);
+                    sandboxDirtyRef.current = true;
+                  }}
+                  className={`flex min-h-[38px] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                    sandboxPaused
+                      ? 'border-amber-400 bg-amber-600 text-white'
+                      : 'border-stone-700 bg-stone-800 text-stone-200'
+                  }`}
                 >
                   {sandboxPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-                  {sandboxPaused ? 'Reanudar' : 'Pausar'}
+                  <span className="hidden md:inline">{sandboxPaused ? 'Reanudar' : 'Pausar'}</span>
                 </button>
 
                 <div className="flex items-center rounded-lg border border-stone-700 bg-stone-950 p-0.5">
@@ -882,7 +996,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                       key={sp}
                       type="button"
                       onClick={() => setSandboxSpeed(sp)}
-                      className={`rounded px-2 py-1 text-xs font-bold font-mono-nums ${
+                      className={`min-h-[32px] rounded px-2 py-0.5 text-xs font-bold font-mono-nums cursor-pointer ${
                         sandboxSpeed === sp ? 'bg-emerald-600 text-white' : 'text-stone-400'
                       }`}
                     >
@@ -892,22 +1006,26 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
+              {/* Right: Action Tools & Spawn Wave */}
+              <div className="flex flex-wrap items-center gap-1">
                 {(
                   [
                     ['plant', 'Plantar', Sparkles],
-                    ['zombie', 'Colocar Zombi', Skull],
+                    ['zombie', 'Zombi', Skull],
                     ['pf', t('nutrient'), Sparkles],
                     ['shovel', t('shovel'), Shovel],
-                    ['inspect', 'Inspeccionar', Search],
+                    ['inspect', 'Info', Search],
                   ] as const
                 ).map(([toolKey, label, IconComp]) => (
                   <button
                     key={toolKey}
                     type="button"
                     data-testid={`zombbox-tool-${toolKey}`}
-                    onClick={() => setSandboxTool(toolKey)}
-                    className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold ${
+                    onClick={() => {
+                      setSandboxTool(toolKey);
+                      sandboxDirtyRef.current = true;
+                    }}
+                    className={`flex min-h-[38px] items-center gap-1 rounded-lg border px-2 py-1 text-xs font-bold cursor-pointer ${
                       sandboxTool === toolKey
                         ? toolKey === 'zombie'
                           ? 'border-rose-400 bg-rose-600 text-white'
@@ -915,166 +1033,144 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                         : 'border-stone-700 bg-stone-800 text-stone-300'
                     }`}
                   >
-                    <IconComp className="h-3.5 w-3.5" />
-                    {label}
+                    <IconComp className="h-3.5 w-3.5 shrink-0" />
+                    <span className={device.isMobileUI ? 'hidden sm:inline' : ''}>{label}</span>
                   </button>
                 ))}
+
+                <div className="flex items-center gap-1 pl-1">
+                  {[1, 5].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => spawnSandboxWave(n)}
+                      className="min-h-[38px] rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-rose-500 cursor-pointer"
+                    >
+                      +{n}
+                    </button>
+                  ))}
+                </div>
+
                 <button
                   type="button"
+                  aria-label="Limpiar Zombis"
                   onClick={() => {
                     simRef.current.zombies = [];
+                    sandboxDirtyRef.current = true;
+                    syncSandboxStatsNow();
                   }}
-                  className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-800 px-2.5 py-1.5 text-xs text-rose-300"
+                  className="flex min-h-[38px] items-center gap-1 rounded-lg border border-stone-700 bg-stone-800 px-2.5 py-1 text-xs text-rose-300 hover:bg-stone-700 cursor-pointer"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  Limpiar Zombis
+                  <span className="hidden lg:inline">Limpiar Zombis</span>
                 </button>
                 <button
                   type="button"
+                  aria-label="Resetear Sandbox"
                   onClick={() => switchSandboxWorld(sandboxWorldId)}
-                  className="flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-800 px-2.5 py-1.5 text-xs text-stone-200"
+                  className="flex min-h-[38px] items-center gap-1 rounded-lg border border-stone-700 bg-stone-800 px-2.5 py-1 text-xs text-stone-200 hover:bg-stone-700 cursor-pointer"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  Resetear
+                  <span className="hidden lg:inline">Resetear</span>
                 </button>
               </div>
             </div>
 
-            {/* Spawn Pickers & Real-Time Search Row */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-800 bg-stone-900 p-2">
-              <div className="flex flex-wrap items-center gap-2">
-                {/* Plant Search + Filtered Select */}
-                <div className="flex items-center gap-1.5 rounded-lg border border-stone-800 bg-stone-950/70 px-2 py-1">
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-stone-500" />
-                    <input
-                      type="search"
-                      data-testid="zombbox-plant-search"
-                      aria-label="Buscar planta en sandbox"
-                      value={sandboxPlantSearch}
+            {/* Desktop Inline Quick Pickers (compact, always accessible on non-mobile) */}
+            {!device.isMobileUI && !sandboxPickerOpen && (
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-800 bg-stone-900 px-2.5 py-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5 rounded-lg border border-stone-800 bg-stone-950/70 px-2 py-1">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-stone-500" />
+                      <input
+                        type="search"
+                        data-testid="zombbox-plant-search"
+                        aria-label="Buscar planta en sandbox"
+                        value={sandboxPlantSearch}
+                        onChange={(e) => setSandboxPlantSearch(e.target.value)}
+                        placeholder="Buscar planta..."
+                        className="w-32 rounded-md border border-stone-700 bg-stone-900 py-1 pl-7 pr-2 text-xs text-white placeholder:text-stone-500 focus:border-emerald-400 focus:outline-none"
+                      />
+                    </div>
+                    <select
+                      aria-label="Selector de planta sandbox"
+                      data-testid="zombbox-plant-select"
+                      value={sandboxPlant}
                       onChange={(e) => {
-                        const val = e.target.value;
-                        setSandboxPlantSearch(val);
-                        const nq = normalizeSearchText(val);
-                        const nextList = nq
-                          ? PLANT_ORDER.filter((id) => {
-                              const d = PLANTS_DB[id];
-                              return (
-                                normalizeSearchText(d.name).includes(nq) ||
-                                normalizeSearchText(d.role).includes(nq)
-                              );
-                            })
-                          : PLANT_ORDER;
-                        if (nextList.length > 0 && !nextList.includes(sandboxPlant)) {
-                          setSandboxPlant(nextList[0]);
-                        }
+                        setSandboxPlant(e.target.value as PlantId);
+                        setSandboxTool('plant');
                       }}
-                      placeholder="Buscar planta..."
-                      className="w-32 rounded-md border border-stone-700 bg-stone-900 py-1 pl-7 pr-2 text-xs text-white placeholder:text-stone-500 focus:border-emerald-400 focus:outline-none"
-                    />
+                      className="max-w-[195px] rounded-md border border-stone-700 bg-stone-950 px-2 py-1 text-xs text-white"
+                    >
+                      {sandboxPlantsList.length === 0 ? (
+                        <option value={sandboxPlant}>Sin coincidencias</option>
+                      ) : (
+                        sandboxPlantsList.map((id) => (
+                          <option key={id} value={id}>
+                            {PLANTS_DB[id].name} ({PLANTS_DB[id].cost} ☀)
+                          </option>
+                        ))
+                      )}
+                    </select>
                   </div>
-                  <select
-                    aria-label="Selector de planta sandbox"
-                    data-testid="zombbox-plant-select"
-                    value={sandboxPlant}
-                    onChange={(e) => {
-                      setSandboxPlant(e.target.value as PlantId);
-                      setSandboxTool('plant');
-                    }}
-                    className="max-w-[205px] rounded-md border border-stone-700 bg-stone-950 px-2 py-1 text-xs text-white"
-                  >
-                    {sandboxPlantsList.length === 0 ? (
-                      <option value={sandboxPlant}>Sin coincidencias</option>
-                    ) : (
-                      sandboxPlantsList.map((id) => (
-                        <option key={id} value={id}>
-                          {PLANTS_DB[id].name} ({PLANTS_DB[id].cost} ☀)
-                        </option>
-                      ))
-                    )}
-                  </select>
-                  <span className="text-[10px] font-mono-nums text-emerald-300">
-                    {sandboxPlantsList.length}/{PLANT_ORDER.length}
-                  </span>
-                </div>
 
-                {sandboxPlant === 'imitater' && (
-                  <label className="text-xs font-semibold text-stone-300">
-                    Clonar:
+                  {sandboxPlant === 'imitater' && (
                     <select
                       aria-label="Selector clon imitadora"
                       value={sandboxImitaterTarget}
                       onChange={(e) => setSandboxImitaterTarget(e.target.value as PlantId)}
-                      className="ml-1.5 rounded-lg border border-stone-700 bg-stone-950 px-2.5 py-1.5 text-xs text-white"
+                      className="rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-xs text-white"
                     >
                       {PLANT_ORDER.filter((id) => id !== 'imitater').map((id) => (
                         <option key={id} value={id}>
-                          {PLANTS_DB[id].name}
+                          Clonar: {PLANTS_DB[id].name}
                         </option>
                       ))}
                     </select>
-                  </label>
-                )}
+                  )}
 
-                {/* Zombie Search + Filtered Select */}
-                <div className="flex items-center gap-1.5 rounded-lg border border-stone-800 bg-stone-950/70 px-2 py-1">
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-stone-500" />
-                    <input
-                      type="search"
-                      data-testid="zombbox-zombie-search"
-                      aria-label="Buscar zombi en sandbox"
-                      value={sandboxEnemySearch}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setSandboxEnemySearch(val);
-                        const nq = normalizeSearchText(val);
-                        const nextList = nq
-                          ? SELECTABLE_ENEMY_ORDER.filter((id) => {
-                              const d = ALL_ENEMIES_DB[id];
-                              return (
-                                normalizeSearchText(d.name).includes(nq) ||
-                                normalizeSearchText(d.specialSummary).includes(nq)
-                              );
-                            })
-                          : SELECTABLE_ENEMY_ORDER;
-                        if (nextList.length > 0 && !nextList.includes(sandboxEnemy)) {
-                          setSandboxEnemy(nextList[0]);
-                        }
-                      }}
-                      placeholder="Buscar zombi..."
-                      className="w-32 rounded-md border border-stone-700 bg-stone-900 py-1 pl-7 pr-2 text-xs text-white placeholder:text-stone-500 focus:border-rose-400 focus:outline-none"
-                    />
+                  <div className="flex items-center gap-1.5 rounded-lg border border-stone-800 bg-stone-950/70 px-2 py-1">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-stone-500" />
+                      <input
+                        type="search"
+                        data-testid="zombbox-zombie-search"
+                        aria-label="Buscar zombi en sandbox"
+                        value={sandboxEnemySearch}
+                        onChange={(e) => setSandboxEnemySearch(e.target.value)}
+                        placeholder="Buscar zombi..."
+                        className="w-32 rounded-md border border-stone-700 bg-stone-900 py-1 pl-7 pr-2 text-xs text-white placeholder:text-stone-500 focus:border-rose-400 focus:outline-none"
+                      />
+                    </div>
+                    <select
+                      aria-label="Selector de enemigo sandbox"
+                      data-testid="zombbox-zombie-select"
+                      value={sandboxEnemy}
+                      onChange={(e) =>
+                        setSandboxEnemy(
+                          e.target.value as BaseZombieId | WorldExtraZombieId | GargantuarId | ZombotId,
+                        )
+                      }
+                      className="max-w-[195px] rounded-md border border-stone-700 bg-stone-950 px-2 py-1 text-xs text-white"
+                    >
+                      {sandboxEnemiesList.length === 0 ? (
+                        <option value={sandboxEnemy}>Sin coincidencias</option>
+                      ) : (
+                        sandboxEnemiesList.map((id) => (
+                          <option key={id} value={id}>
+                            {ALL_ENEMIES_DB[id].name}
+                          </option>
+                        ))
+                      )}
+                    </select>
                   </div>
-                  <select
-                    aria-label="Selector de enemigo sandbox"
-                    data-testid="zombbox-zombie-select"
-                    value={sandboxEnemy}
-                    onChange={(e) => setSandboxEnemy(e.target.value as BaseZombieId | WorldExtraZombieId | GargantuarId | ZombotId)}
-                    className="max-w-[205px] rounded-md border border-stone-700 bg-stone-950 px-2 py-1 text-xs text-white"
-                  >
-                    {sandboxEnemiesList.length === 0 ? (
-                      <option value={sandboxEnemy}>Sin coincidencias</option>
-                    ) : (
-                      sandboxEnemiesList.map((id) => (
-                        <option key={id} value={id}>
-                          {ALL_ENEMIES_DB[id].name}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                  <span className="text-[10px] font-mono-nums text-rose-300">
-                    {sandboxEnemiesList.length}/{SELECTABLE_ENEMY_ORDER.length}
-                  </span>
-                </div>
 
-                <label className="text-xs font-semibold text-stone-300">
-                  Fila:
                   <select
                     aria-label="Selector de fila sandbox"
                     value={sandboxRow}
                     onChange={(e) => setSandboxRow(e.target.value === 'random' ? 'random' : Number(e.target.value))}
-                    className="ml-1.5 rounded-lg border border-stone-700 bg-stone-950 px-2 py-1.5 text-xs text-white"
+                    className="rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-xs text-white"
                   >
                     {[0, 1, 2, 3, 4].map((r) => (
                       <option key={r} value={r}>
@@ -1083,64 +1179,266 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                     ))}
                     <option value="random">Aleatoria</option>
                   </select>
-                </label>
-              </div>
+                </div>
 
-              <div className="flex items-center gap-1.5">
-                {[1, 3, 5, 10].map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    onClick={() => spawnSandboxWave(n)}
-                    className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-500"
-                  >
-                    +{n}
-                  </button>
-                ))}
-                <span className="ml-2 text-xs text-stone-400 font-mono-nums">
-                  Activos: {sandboxStats.zombies} · Bajas: {sandboxStats.killed}
-                </span>
-              </div>
-            </div>
-
-            {sandboxTool === 'zombie' && !aimingArtillery && (
-              <div className="rounded-lg border border-rose-500/40 bg-rose-950/35 px-3 py-1.5 text-xs text-rose-100">
-                Modo <strong>Colocar Zombi</strong> activo: haz clic en cualquier casilla del jardín para situar{' '}
-                <strong>{ALL_ENEMIES_DB[sandboxEnemy].name}</strong> directamente en esa posición.
+                <div className="flex items-center gap-1.5 text-xs text-stone-400 font-mono-nums">
+                  {[3, 10].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => spawnSandboxWave(n)}
+                      className="rounded-lg bg-rose-700 px-2.5 py-1 text-xs font-bold text-white hover:bg-rose-600 cursor-pointer"
+                    >
+                      +{n}
+                    </button>
+                  ))}
+                  <span className="ml-1">
+                    Activos: {sandboxStats.zombies} · Bajas: {sandboxStats.killed}
+                  </span>
+                </div>
               </div>
             )}
 
-            {inspectedCellInfo && (
-              <div className="rounded-lg border border-sky-500/40 bg-sky-950/40 px-3 py-1.5 text-xs text-sky-200">
-                <strong>Inspector en vivo:</strong> {inspectedCellInfo}
+            {/* Collapsible Touch-Scrollable Visual Catalog Drawer (185 Plants & 287 Enemies) */}
+            {sandboxPickerOpen && (
+              <div
+                data-testid="zombbox-picker-drawer"
+                className="flex max-h-[54dvh] shrink-0 flex-col overflow-hidden rounded-xl border border-amber-500/50 bg-stone-900 shadow-2xl"
+              >
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-stone-800 bg-stone-950/90 px-3 py-2">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSandboxPickerKind('plants')}
+                      className={`min-h-[36px] rounded-lg px-3 py-1 text-xs font-bold cursor-pointer ${
+                        sandboxPickerKind === 'plants'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-stone-800 text-stone-300'
+                      }`}
+                    >
+                      Plantas ({PLANT_ORDER.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSandboxPickerKind('enemies')}
+                      className={`min-h-[36px] rounded-lg px-3 py-1 text-xs font-bold cursor-pointer ${
+                        sandboxPickerKind === 'enemies'
+                          ? 'bg-rose-600 text-white'
+                          : 'bg-stone-800 text-stone-300'
+                      }`}
+                    >
+                      Enemigos ({SELECTABLE_ENEMY_ORDER.length})
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-stone-500" />
+                      <input
+                        type="search"
+                        data-testid={
+                          sandboxPickerKind === 'plants' ? 'zombbox-plant-search' : 'zombbox-zombie-search'
+                        }
+                        value={sandboxPickerKind === 'plants' ? sandboxPlantSearch : sandboxEnemySearch}
+                        onChange={(e) =>
+                          sandboxPickerKind === 'plants'
+                            ? setSandboxPlantSearch(e.target.value)
+                            : setSandboxEnemySearch(e.target.value)
+                        }
+                        placeholder={sandboxPickerKind === 'plants' ? 'Buscar planta...' : 'Buscar zombi...'}
+                        className="min-h-[36px] w-40 sm:w-52 rounded-lg border border-stone-700 bg-stone-900 py-1 pl-8 pr-2 text-xs text-white focus:border-amber-400 focus:outline-none"
+                      />
+                    </div>
+
+                    {sandboxPickerKind === 'enemies' && (
+                      <select
+                        aria-label="Selector de fila sandbox"
+                        value={sandboxRow}
+                        onChange={(e) =>
+                          setSandboxRow(e.target.value === 'random' ? 'random' : Number(e.target.value))
+                        }
+                        className="min-h-[36px] rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-xs text-white"
+                      >
+                        {[0, 1, 2, 3, 4].map((r) => (
+                          <option key={r} value={r}>
+                            Fila {r + 1}
+                          </option>
+                        ))}
+                        <option value="random">Aleatoria</option>
+                      </select>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setSandboxPickerOpen(false)}
+                      className="min-h-[36px] rounded-lg bg-amber-500 px-3 py-1 text-xs font-bold text-stone-950 hover:bg-amber-400 cursor-pointer"
+                    >
+                      Minimizar
+                    </button>
+                  </div>
+                </div>
+
+                {/* Category Filter Pills */}
+                <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-stone-800/80 px-3 py-1.5 touch-pan-x">
+                  {sandboxPickerKind === 'plants'
+                    ? (
+                        [
+                          ['all', `Todas (${PLANT_ORDER.length})`],
+                          ['base', 'Base'],
+                          ['botanical', 'Botánicas'],
+                          ['tactical', 'Tácticas'],
+                          ['final', 'Finales'],
+                          ['expansion', 'Expansión'],
+                          ['shop', 'Tienda / Autor'],
+                        ] as const
+                      ).map(([g, lbl]) => (
+                        <button
+                          key={g}
+                          type="button"
+                          onClick={() => setSandboxPlantGroup(g)}
+                          className={`shrink-0 min-h-[32px] rounded-lg border px-2.5 py-0.5 text-[11px] font-bold cursor-pointer ${
+                            sandboxPlantGroup === g
+                              ? 'border-emerald-400 bg-emerald-950 text-emerald-200'
+                              : 'border-stone-800 bg-stone-950 text-stone-400'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))
+                    : (
+                        [
+                          ['all', `Todos (${SELECTABLE_ENEMY_ORDER.length})`],
+                          ['base_special', 'Base y Esp.'],
+                          ['world_special', 'Esp. Mundo'],
+                          ['gargantuars', 'Zombisteins'],
+                          ['zombots', 'Zombots'],
+                        ] as const
+                      ).map(([f, lbl]) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setSandboxEnemyFilter(f)}
+                          className={`shrink-0 min-h-[32px] rounded-lg border px-2.5 py-0.5 text-[11px] font-bold cursor-pointer ${
+                            sandboxEnemyFilter === f
+                              ? 'border-rose-400 bg-rose-950 text-rose-200'
+                              : 'border-stone-800 bg-stone-950 text-stone-400'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                </div>
+
+                {/* Touch-Scrollable Visual Thumbnails */}
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-2.5">
+                  {sandboxPickerKind === 'plants' ? (
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-5">
+                      {sandboxPlantsList.map((id) => {
+                        const def = PLANTS_DB[id];
+                        const active = sandboxPlant === id && sandboxTool === 'plant';
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => {
+                              setSandboxPlant(id);
+                              setSandboxTool('plant');
+                              if (device.isMobileUI) setSandboxPickerOpen(false);
+                            }}
+                            className={`flex min-h-[48px] items-center gap-2 rounded-xl border p-1.5 text-left active:scale-[0.98] cursor-pointer ${
+                              active
+                                ? 'border-emerald-400 bg-emerald-950/75'
+                                : 'border-stone-800 bg-stone-950/70 hover:bg-stone-800'
+                            }`}
+                          >
+                            <PlantThumb plantId={id} size={34} />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[11px] font-bold text-white">{def.name}</div>
+                              <div className="text-[10px] text-amber-300 font-mono-nums">{def.cost} ☀</div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-5">
+                      {sandboxEnemiesList.map((id) => {
+                        const def = ALL_ENEMIES_DB[id];
+                        const active = sandboxEnemy === id && sandboxTool === 'zombie';
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => {
+                              setSandboxEnemy(
+                                id as BaseZombieId | WorldExtraZombieId | GargantuarId | ZombotId,
+                              );
+                              setSandboxTool('zombie');
+                              if (device.isMobileUI) setSandboxPickerOpen(false);
+                            }}
+                            className={`flex min-h-[48px] items-center gap-2 rounded-xl border p-1.5 text-left active:scale-[0.98] cursor-pointer ${
+                              active
+                                ? 'border-rose-400 bg-rose-950/75'
+                                : 'border-stone-800 bg-stone-950/70 hover:bg-stone-800'
+                            }`}
+                          >
+                            <ZombieThumb enemyId={id} size={34} />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[11px] font-bold text-white">{def.name}</div>
+                              <div className="text-[10px] text-rose-300 font-mono-nums">
+                                {def.hp + def.armorHp + (def.shieldHp ?? 0)} HP
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
-            {aimingArtillery && (
-              <div className="flex items-center justify-between rounded-lg border border-rose-500/50 bg-rose-950/60 px-3 py-1.5 text-xs text-rose-100">
-                <span>
-                  {aimingArtillery.kind === 'metal_lettuce'
-                    ? 'Lechuga Metálica: haz clic en otra casilla o planta aliada para intercambiar posiciones.'
-                    : aimingArtillery.kind === 'mecha_pea'
-                    ? 'Mecha-Guisante (50 ☀): haz clic sobre un zombi enemigo en el tablero para desplegar una copia aliada (+25%).'
-                    : `Modo mira (${PLANTS_DB[aimingArtillery.kind].name}): haz clic en una casilla objetivo en el tablero.`}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (aimingArtillery.kind === 'metal_lettuce') {
-                      cancelPendingMetalSwap(simRef.current);
-                    }
-                    setAimingArtillery(null);
-                  }}
-                  className="rounded border border-rose-400/50 bg-rose-900/70 px-2 py-0.5 text-[11px] font-bold hover:bg-rose-800"
-                >
-                  Cancelar
-                </button>
+            {/* Status / Inspect / Artillery Banner */}
+            {(inspectedCellInfo || aimingArtillery || sandboxTool === 'zombie') && (
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-800 bg-stone-900/90 px-3 py-1 text-[11px] sm:text-xs">
+                {aimingArtillery ? (
+                  <>
+                    <span className="text-rose-100">
+                      {aimingArtillery.kind === 'metal_lettuce'
+                        ? 'Lechuga Metálica: toca otra casilla aliada para intercambiar posiciones.'
+                        : aimingArtillery.kind === 'mecha_pea'
+                        ? 'Mecha-Guisante (50 ☀): toca un zombi enemigo en el tablero para desplegar una copia.'
+                        : `Modo mira (${PLANTS_DB[aimingArtillery.kind].name}): toca una casilla objetivo en el tablero.`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (aimingArtillery.kind === 'metal_lettuce') {
+                          cancelPendingMetalSwap(simRef.current);
+                        }
+                        setAimingArtillery(null);
+                      }}
+                      className="rounded border border-rose-400/50 bg-rose-900/70 px-2.5 py-0.5 text-[11px] font-bold text-white"
+                    >
+                      Cancelar
+                    </button>
+                  </>
+                ) : inspectedCellInfo ? (
+                  <span className="text-sky-200">
+                    <strong>Inspector:</strong> {inspectedCellInfo}
+                  </span>
+                ) : (
+                  <span className="text-rose-200">
+                    Modo <strong>Colocar Zombi</strong>: toca cualquier casilla del jardín para situar{' '}
+                    <strong>{ALL_ENEMIES_DB[sandboxEnemy].name}</strong> · Activos: {sandboxStats.zombies} · Bajas:{' '}
+                    {sandboxStats.killed}
+                  </span>
+                )}
               </div>
             )}
 
-            <div className="flex justify-center rounded-xl border border-stone-800 bg-black p-1.5">
+            {/* Full-Visibility 5x9 Garden Stage */}
+            <div className="flex flex-1 min-h-0 items-center justify-center rounded-xl border border-stone-800 bg-black p-1">
               <canvas
                 ref={sandboxCanvasRef}
                 data-testid="zombbox-sandbox-canvas"
@@ -1155,12 +1453,14 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                   }
                 }}
                 onPointerMove={(e) => {
+                  if (e.pointerType !== 'mouse') return;
                   const c = sandboxCanvasRef.current;
                   if (!c) return;
                   const pos = getLogicalMousePos(e.clientX, e.clientY, c.getBoundingClientRect());
                   const cell = pixelToGrid(pos.x, pos.y);
                   if (!cell) {
                     hoverRef.current = null;
+                    sandboxDirtyRef.current = true;
                     return;
                   }
                   hoverRef.current = {
@@ -1171,12 +1471,28 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                     plantFoodActive: sandboxTool === 'pf',
                     cobAiming: Boolean(aimingArtillery),
                     aimMode: aimingArtillery?.kind ?? null,
-                    canPlace: sandboxTool === 'plant' && !aimingArtillery && canPlantAt(simRef.current, sandboxPlant, cell.row, cell.col),
+                    canPlace:
+                      sandboxTool === 'plant' &&
+                      !aimingArtillery &&
+                      canPlantAt(simRef.current, sandboxPlant, cell.row, cell.col),
                   };
+                  sandboxDirtyRef.current = true;
                 }}
-                className={`aspect-[16/9] w-auto max-w-full touch-none rounded-lg ${
-                  device.isMobileUI ? 'max-h-[calc(100dvh-175px)]' : 'max-h-[calc(100vh-225px)]'
-                }`}
+                onPointerUp={(e) => {
+                  if (e.pointerType !== 'mouse') {
+                    hoverRef.current = null;
+                    sandboxDirtyRef.current = true;
+                  }
+                }}
+                onPointerCancel={() => {
+                  hoverRef.current = null;
+                  sandboxDirtyRef.current = true;
+                }}
+                onPointerLeave={() => {
+                  hoverRef.current = null;
+                  sandboxDirtyRef.current = true;
+                }}
+                className="block aspect-[16/9] max-h-full max-w-full w-auto h-full touch-none rounded-lg"
               />
             </div>
           </div>
