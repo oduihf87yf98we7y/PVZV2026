@@ -1,0 +1,1107 @@
+import { blitStaticBackground, drawCachedLawnmower, drawCachedPlantSprite, drawCachedZombieSprite } from './renderCache';
+import { drawPlantSprite } from './renderPlants';
+import {
+  HoverInfo,
+  RenderSettings,
+  darkenHex,
+  drawArticulatedEyes,
+  drawBruiseCracks,
+  drawContactShadow,
+  drawFlameTongue,
+  drawPointedPetal,
+  drawRibbedFruitBody,
+  drawRivetedPlate,
+  drawShadedCircle,
+  drawShadedRoundRect,
+  makeLinearShade,
+} from './renderTypes';
+import { drawWorldBaseHouse } from './renderWorldHouses';
+import { drawStaticHorizonLayer, drawWorldTile, getWorldTheme, renderLiveSceneOverlay } from './renderWorlds';
+import { drawArmorPieceGeometry, drawZombieSprite } from './renderZombies';
+import {
+  CANVAS_H,
+  CANVAS_W,
+  CELL_H,
+  CELL_W,
+  COLS,
+  GRID_ORIGIN_X,
+  GRID_ORIGIN_Y,
+  ROWS,
+  gridToPixel,
+} from './rules';
+import type { GameSimulationState } from './types';
+
+export function renderGameScene(
+  ctx: CanvasRenderingContext2D,
+  sim: GameSimulationState,
+  hover: HoverInfo | null,
+  renderSettings?: RenderSettings,
+): void {
+  const th = getWorldTheme(sim.worldId);
+  const allowShake = renderSettings?.screenShake !== false;
+  const showHealthAndDamage = renderSettings?.showHealthAndDamage !== false;
+  const isPerf = renderSettings?.quality === 'performance';
+  const quality = renderSettings?.quality ?? 'standard';
+
+  ctx.save();
+  if (allowShake && sim.cameraShakeTimer > 0 && sim.cameraShakeIntensity > 0) {
+    const mag = sim.cameraShakeIntensity * Math.min(1, sim.cameraShakeTimer / 0.22);
+    const sx = (Math.sin(sim.battleTime * 95) * 0.7 + Math.cos(sim.battleTime * 143) * 0.3) * mag;
+    const sy = (Math.cos(sim.battleTime * 112) * 0.7 + Math.sin(sim.battleTime * 167) * 0.3) * mag;
+    ctx.translate(sx, sy);
+  }
+
+  const usedBgCache = blitStaticBackground(ctx, sim, renderSettings);
+
+  if (!usedBgCache) {
+    ctx.fillStyle = sim.timeOfDay === 'night' ? '#0f172a' : th.rightMarginCol;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    drawStaticHorizonLayer(ctx, sim);
+    renderLiveSceneOverlay(ctx, sim);
+
+    // Flagstone Patio (left column) & Masonry Curb Border
+    ctx.fillStyle = makeLinearShade(ctx, 0, GRID_ORIGIN_Y, GRID_ORIGIN_X, GRID_ORIGIN_Y, th.patioBg);
+    ctx.fillRect(0, GRID_ORIGIN_Y, GRID_ORIGIN_X, ROWS * CELL_H + 65);
+    ctx.strokeStyle = th.patioLine;
+    ctx.lineWidth = 1.6;
+    for (let rowIdx = 0; rowIdx * 36 < ROWS * CELL_H + 60; rowIdx++) {
+      const fy = GRID_ORIGIN_Y + rowIdx * 36;
+      ctx.beginPath();
+      ctx.moveTo(0, fy);
+      ctx.lineTo(GRID_ORIGIN_X - 8, fy);
+      ctx.stroke();
+      const vx = rowIdx % 2 === 0 ? GRID_ORIGIN_X * 0.48 : GRID_ORIGIN_X * 0.28;
+      ctx.beginPath();
+      ctx.moveTo(vx, fy);
+      ctx.lineTo(vx, fy + 36);
+      ctx.stroke();
+    }
+    drawRivetedPlate(ctx, GRID_ORIGIN_X - 10, GRID_ORIGIN_Y, 10, ROWS * CELL_H, 2, th.patioBg, th.patioLine, 1.6);
+    drawWorldBaseHouse(ctx, sim);
+
+    ctx.fillStyle = sim.timeOfDay === 'night' ? darkenHex(th.rightMarginCol, 0.35) : th.rightMarginCol;
+    ctx.fillRect(GRID_ORIGIN_X + COLS * CELL_W, GRID_ORIGIN_Y, CANVAS_W - (GRID_ORIGIN_X + COLS * CELL_W), ROWS * CELL_H + 65);
+  } else {
+    // Lightweight world-aware live celestial & "escena viva" overlay
+    renderLiveSceneOverlay(ctx, sim);
+  }
+
+  // 5x9 Dynamic Water Ripples, Cart Highlight & Textured Hazards
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const x = GRID_ORIGIN_X + c * CELL_W;
+      const y = GRID_ORIGIN_Y + r * CELL_H;
+      const cell = sim.grid[r][c];
+
+      if (!usedBgCache) {
+        drawWorldTile(ctx, sim.worldId, r, c, x, y, cell.hasWater);
+
+        if (cell.hasBoostTile) {
+          ctx.strokeStyle = th.accent;
+          ctx.lineWidth = 3;
+          ctx.strokeRect(x + 5, y + 5, CELL_W - 10, CELL_H - 10);
+        }
+        if (cell.hasPowerTile || cell.powerTileSymbol) {
+          const sym = cell.powerTileSymbol;
+          const borderCol = sym === 'beta' ? '#f472b6' : sym === 'gamma' ? '#facc15' : '#22d3ee';
+          const fillCol = sym === 'beta' ? 'rgba(244,114,182,0.22)' : sym === 'gamma' ? 'rgba(250,204,21,0.22)' : 'rgba(34,211,238,0.22)';
+          ctx.save();
+          ctx.fillStyle = fillCol;
+          ctx.fillRect(x + 8, y + 8, CELL_W - 16, CELL_H - 16);
+          ctx.strokeStyle = borderCol;
+          ctx.lineWidth = 2.6;
+          ctx.strokeRect(x + 8, y + 8, CELL_W - 16, CELL_H - 16);
+          ctx.beginPath();
+          ctx.arc(x + CELL_W / 2, y + CELL_H / 2, 22, 0, Math.PI * 2);
+          ctx.stroke();
+          if (sym) {
+            ctx.fillStyle = borderCol;
+            ctx.font = 'bold 16px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(sym === 'alpha' ? 'α' : sym === 'beta' ? 'β' : 'γ', x + 20, y + 20);
+          }
+          ctx.restore();
+        }
+        if (cell.hasMineCart) {
+          ctx.strokeStyle = '#94a3b8';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(x + 15, y);
+          ctx.lineTo(x + 15, y + CELL_H);
+          ctx.moveTo(x + CELL_W - 15, y);
+          ctx.lineTo(x + CELL_W - 15, y + CELL_H);
+          ctx.stroke();
+          ctx.strokeStyle = '#78350f';
+          ctx.lineWidth = 3;
+          for (let ry = y + 12; ry < y + CELL_H; ry += 18) {
+            ctx.beginPath();
+            ctx.moveTo(x + 11, ry);
+            ctx.lineTo(x + CELL_W - 11, ry);
+            ctx.stroke();
+          }
+        }
+      }
+
+      if (cell.hasWater) {
+        ctx.strokeStyle = 'rgba(186,230,253,0.34)';
+        ctx.lineWidth = 1.8;
+        const rx = x + 18 + ((sim.battleTime * 18 + c * 15) % 36);
+        ctx.beginPath();
+        ctx.moveTo(rx, y + 30);
+        ctx.quadraticCurveTo(rx + 14, y + 25, rx + 28, y + 30);
+        ctx.moveTo(rx - 8, y + 62);
+        ctx.quadraticCurveTo(rx + 6, y + 58, rx + 20, y + 62);
+        ctx.stroke();
+      }
+      if (cell.hasMineCart && sim.selectedCartCell && sim.selectedCartCell.row === r && sim.selectedCartCell.col === c) {
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 3.5;
+        ctx.strokeRect(x + 6, y + 6, CELL_W - 12, CELL_H - 12);
+      }
+      if (cell.hazard) {
+        const cxCell = x + CELL_W / 2;
+        const cyCell = y + CELL_H / 2;
+        if (cell.hazard.kind === 'grave' || cell.hazard.kind === 'tomb_obstacle') {
+          // Chiseled beveled tombstone slab with angled shoulders, engraved skull/cross & mossy dirt mound
+          ctx.fillStyle = '#451a03';
+          ctx.beginPath();
+          ctx.ellipse(cxCell, y + CELL_H - 9, 29, 7, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.moveTo(x + 21, y + CELL_H - 13);
+          ctx.lineTo(x + 21, y + 32);
+          ctx.lineTo(x + 31, y + 17);
+          ctx.lineTo(cxCell, y + 13);
+          ctx.lineTo(x + CELL_W - 31, y + 17);
+          ctx.lineTo(x + CELL_W - 21, y + 32);
+          ctx.lineTo(x + CELL_W - 21, y + CELL_H - 13);
+          ctx.closePath();
+          ctx.fillStyle = makeLinearShade(ctx, x + 21, y + 13, x + CELL_W - 21, y + CELL_H - 13, '#64748b');
+          ctx.fill();
+          ctx.lineWidth = 2.3;
+          ctx.strokeStyle = '#1e293b';
+          ctx.stroke();
+          // Chisel bevel highlight
+          ctx.strokeStyle = 'rgba(226,232,240,0.45)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(x + 24, y + CELL_H - 16);
+          ctx.lineTo(x + 24, y + 33);
+          ctx.lineTo(x + 32, y + 20);
+          ctx.lineTo(cxCell, y + 16);
+          ctx.stroke();
+          drawRivetedPlate(ctx, x + 15, y + CELL_H - 18, CELL_W - 30, 10, 3, '#475569', '#1e293b', 1.8);
+          // Engraved cross & R.I.P. stone grooves
+          ctx.strokeStyle = '#1e293b';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(cxCell, y + 25);
+          ctx.lineTo(cxCell, y + 46);
+          ctx.moveTo(cxCell - 8, y + 33);
+          ctx.lineTo(cxCell + 8, y + 33);
+          ctx.stroke();
+          drawShadedCircle(ctx, x + 23, y + CELL_H - 14, 5, '#16a34a', '#14532d', 1.2, false);
+          drawShadedCircle(ctx, x + 29, y + CELL_H - 12, 3.5, '#22c55e', '#14532d', 1, false);
+          ctx.save();
+          ctx.translate(cxCell, cyCell);
+          drawBruiseCracks(ctx, cell.hazard.hp / Math.max(1, cell.hazard.maxHp), 20, 20, '#0f172a');
+          ctx.restore();
+        } else if (cell.hazard.kind === 'coral_obstacle') {
+          drawPointedPetal(ctx, cxCell - 8, cyCell + 20, -0.35, 42, 11, '#fb7185', '#9f1239', '#ffe4e6', 2);
+          drawPointedPetal(ctx, cxCell + 8, cyCell + 20, 0.35, 38, 10, '#f43f5e', '#9f1239', '#ffe4e6', 2);
+          drawPointedPetal(ctx, cxCell, cyCell + 22, 0, 48, 12, '#fb7185', '#9f1239', '#ffe4e6', 2);
+          ctx.save();
+          ctx.translate(cxCell, cyCell);
+          drawBruiseCracks(ctx, cell.hazard.hp / Math.max(1, cell.hazard.maxHp), 18, 18, '#881337');
+          ctx.restore();
+        } else if (cell.hazard.kind === 'crystal_obstacle') {
+          drawPointedPetal(ctx, cxCell - 10, cyCell + 24, -0.25, 46, 12, '#38bdf8', '#0284c7', '#e0f2fe', 2);
+          drawPointedPetal(ctx, cxCell + 10, cyCell + 24, 0.25, 42, 11, '#0ea5e9', '#0369a1', '#e0f2fe', 2);
+          drawPointedPetal(ctx, cxCell, cyCell + 26, 0, 56, 14, '#7dd3fc', '#0284c7', '#ffffff', 2.2);
+          ctx.save();
+          ctx.translate(cxCell, cyCell);
+          drawBruiseCracks(ctx, cell.hazard.hp / Math.max(1, cell.hazard.maxHp), 18, 18, '#0369a1');
+          ctx.restore();
+        } else if (cell.hazard.kind === 'frost_floor' || cell.hazard.kind === 'ice_trail') {
+          ctx.save();
+          ctx.fillStyle = cell.hazard.kind === 'frost_floor' ? 'rgba(56,189,248,0.44)' : 'rgba(186,230,253,0.4)';
+          ctx.fillRect(x + 2, y + 2, CELL_W - 4, CELL_H - 4);
+          ctx.strokeStyle = '#e0f2fe';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(x + 14, y + 22);
+          ctx.lineTo(x + 34, y + 12);
+          ctx.moveTo(x + CELL_W - 32, y + CELL_H - 18);
+          ctx.lineTo(x + CELL_W - 12, y + CELL_H - 28);
+          ctx.stroke();
+          ctx.restore();
+        } else if (cell.hazard.kind === 'rift_portal') {
+          drawShadedCircle(ctx, cxCell, cyCell, 28, '#9333ea', '#e879f9', 2.4);
+          drawShadedCircle(ctx, cxCell, cyCell, 16, '#4c1d95', '#c084fc', 1.6);
+        } else if (cell.hazard.kind === 'crater') {
+          drawShadedCircle(ctx, cxCell, cyCell, 34, '#292524', '#44403c', 2.2, false);
+          drawShadedCircle(ctx, cxCell, cyCell + 2, 22, '#1c1917', '#57534e', 1.4, false);
+        } else if (cell.hazard.kind === 'sticky_dew') {
+          drawShadedCircle(ctx, cxCell, cyCell + 16, 36, 'rgba(163,230,53,0.45)', '#4d7c0f', 1.6);
+        } else if (cell.hazard.kind === 'ember_patch') {
+          drawShadedCircle(ctx, cxCell, cyCell + 12, 32, 'rgba(249,115,22,0.52)', '#ea580c', 1.8);
+        } else if (cell.hazard.kind === 'coral_spikes') {
+          drawShadedCircle(ctx, cxCell, cyCell + 10, 28, 'rgba(251,113,133,0.45)', '#9f1239', 1.8);
+        } else if (cell.hazard.kind === 'bridge') {
+          drawRivetedPlate(ctx, x + 6, y + 18, CELL_W - 12, CELL_H - 36, 6, '#92400e', '#451a03', 2.2, '#d97706');
+        } else if (cell.hazard.kind === 'sap_puddle') {
+          drawShadedCircle(ctx, cxCell, cyCell + 12, 34, 'rgba(245,158,11,0.52)', '#b45309', 1.8);
+        } else if (cell.hazard.kind === 'avocado_pit') {
+          drawRibbedFruitBody(ctx, cxCell, cyCell + 12, 18, 15, '#78350f', '#451a03', 2);
+          drawPointedPetal(ctx, cxCell, cyCell + 2, 0, 18, 6, '#4ade80', '#15803d', '#bbf7d0', 1.4);
+        } else if (cell.hazard.kind === 'phoenix_seed') {
+          drawShadedCircle(ctx, cxCell, cyCell + 8, 22, 'rgba(249,115,22,0.35)', '#fb923c', 1.5, false);
+          drawFlameTongue(ctx, cxCell, cyCell + 12, 11, 22, '#f97316', '#fde047', '#9a3412');
+        } else if (cell.hazard.kind === 'holly_berry_wall') {
+          drawShadedCircle(ctx, cxCell, cyCell + 6, 26, '#15803d', '#052e16', 2.2);
+          drawShadedCircle(ctx, cxCell - 8, cyCell - 2, 5, '#ef4444', '#7f1d1d', 1.2);
+          drawShadedCircle(ctx, cxCell + 8, cyCell + 4, 5, '#ef4444', '#7f1d1d', 1.2);
+        } else if (cell.hazard.kind === 'bramble_thorns') {
+          ctx.strokeStyle = '#365314';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(x + 12, cyCell + 14);
+          ctx.quadraticCurveTo(cxCell, cyCell + 2, x + CELL_W - 12, cyCell + 18);
+          ctx.moveTo(x + 16, cyCell + 24);
+          ctx.quadraticCurveTo(cxCell, cyCell + 12, x + CELL_W - 14, cyCell + 26);
+          ctx.stroke();
+          for (let ti = -2; ti <= 2; ti++) {
+            drawPointedPetal(ctx, cxCell + ti * 14, cyCell + 16, (ti % 2) * 0.4 - 0.2, 11, 3, '#65a30d', '#1a2e05', '#bef264', 1.1);
+          }
+        } else if (cell.hazard.kind === 'acid_pool') {
+          ctx.fillStyle = 'rgba(132,204,22,0.5)';
+          ctx.beginPath();
+          ctx.ellipse(cxCell, cyCell + 14, 34, 15, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#4d7c0f';
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+          const bOff = Math.sin(sim.battleTime * 5 + r + c) * 3;
+          drawShadedCircle(ctx, cxCell - 12, cyCell + 12 + bOff, 4, '#bef264', '#4d7c0f', 1, false);
+          drawShadedCircle(ctx, cxCell + 11, cyCell + 16 - bOff, 3.5, '#d9f99d', '#4d7c0f', 1, false);
+        }
+      }
+    }
+  }
+
+  // Hover Cell Highlight & Range / Manual Aim Preview
+  if (hover && hover.row >= 0 && hover.row < ROWS && hover.col >= 0 && hover.col < COLS) {
+    const hx = GRID_ORIGIN_X + hover.col * CELL_W;
+    const hy = GRID_ORIGIN_Y + hover.row * CELL_H;
+    const activeAim = hover.aimMode ?? (hover.cobAiming ? 'cob_cannon' : null);
+    if (activeAim) {
+      const center = gridToPixel(hover.row, hover.col);
+      if (activeAim === 'cob_cannon' || activeAim === 'banana_launcher') {
+        const rx = GRID_ORIGIN_X + Math.max(0, hover.col - 1) * CELL_W;
+        const ry = GRID_ORIGIN_Y + Math.max(0, hover.row - 1) * CELL_H;
+        const rw = (Math.min(COLS - 1, hover.col + 1) - Math.max(0, hover.col - 1) + 1) * CELL_W;
+        const rh = (Math.min(ROWS - 1, hover.row + 1) - Math.max(0, hover.row - 1) + 1) * CELL_H;
+        ctx.fillStyle = 'rgba(239,68,68,0.24)';
+        ctx.fillRect(rx, ry, rw, rh);
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(rx + 2, ry + 2, rw - 4, rh - 4);
+      } else {
+        ctx.fillStyle =
+          activeAim === 'cotton_plant'
+            ? 'rgba(248,250,252,0.3)'
+            : activeAim === 'holly_barrier'
+            ? 'rgba(34,197,94,0.28)'
+            : activeAim === 'metal_lettuce'
+            ? 'rgba(148,163,184,0.32)'
+            : activeAim === 'mecha_pea'
+            ? 'rgba(34,211,238,0.28)'
+            : 'rgba(250,204,21,0.28)';
+        ctx.fillRect(hx, hy, CELL_W, CELL_H);
+        ctx.strokeStyle =
+          activeAim === 'cotton_plant'
+            ? '#f8fafc'
+            : activeAim === 'holly_barrier'
+            ? '#22c55e'
+            : activeAim === 'metal_lettuce'
+            ? '#cbd5e1'
+            : activeAim === 'mecha_pea'
+            ? '#22d3ee'
+            : '#facc15';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(hx + 2, hy + 2, CELL_W - 4, CELL_H - 4);
+      }
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, 26, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = hover.shovelActive
+        ? 'rgba(239,68,68,0.28)'
+        : hover.plantFoodActive
+        ? 'rgba(74,222,128,0.32)'
+        : hover.canPlace
+        ? 'rgba(255,255,255,0.24)'
+        : 'rgba(239,68,68,0.25)';
+      ctx.fillRect(hx, hy, CELL_W, CELL_H);
+
+      if (hover.selectedPlant === 'pen_ka' && hover.canPlace) {
+        ctx.fillStyle = 'rgba(34,197,94,0.2)';
+        ctx.fillRect(hx, hy - CELL_H, CELL_W, CELL_H * 3);
+      }
+      if (hover.selectedPlant && hover.canPlace) {
+        if (hover.selectedPlant === 'celerystalker' && hover.col > 0) {
+          ctx.fillStyle = 'rgba(190,242,100,0.2)';
+          ctx.fillRect(hx - CELL_W, hy, CELL_W, CELL_H);
+        }
+        const center = gridToPixel(hover.row, hover.col);
+        ctx.save();
+        ctx.globalAlpha = 0.58;
+        drawPlantSprite(ctx, hover.selectedPlant, center.x, center.y, 1, {
+          time: sim.battleTime,
+          fullSpan: hover.selectedPlant === 'pen_ka',
+          plantCol: hover.col,
+        });
+        ctx.restore();
+      }
+    }
+  }
+
+  // Bespoke 38-world last-line defenses ("Podadoras", cached 2D HD atlas blit)
+  for (const m of sim.lawnmowers) {
+    if (m.state === 'used' || (m.used && !m.active && m.state !== 'active')) continue;
+    const my = gridToPixel(m.row, 0).y;
+    drawCachedLawnmower(ctx, m.x, my, sim.worldId, quality);
+  }
+
+  // Infinut Projectors
+  for (const proj of sim.infinutProjectors) {
+    const pt = gridToPixel(proj.row, proj.col);
+    drawRivetedPlate(ctx, pt.x - 18, pt.y + 8, 36, 18, 6, '#0891b2', '#cffafe', 2.2);
+    ctx.fillStyle = '#e0f2fe';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${Math.ceil(proj.rebuildTimer)}s`, pt.x, pt.y + 4);
+  }
+
+  // Plants (waterPlatform -> inner -> outer) using LRU Sprite Atlas Cache
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const cell = sim.grid[r][c];
+      const pt = gridToPixel(r, c);
+      if (cell.waterPlatform) {
+        const wp = cell.waterPlatform;
+        drawCachedPlantSprite(ctx, wp.id, pt.x, pt.y + 6, 1.02, {
+          time: sim.battleTime,
+          hpRatio: wp.hp / Math.max(1, wp.maxHp),
+          hitFlash: wp.hitFlashTimer > 0,
+          isPlantFood: wp.plantFoodTimer > 0,
+        }, quality);
+      }
+      if (cell.inner) {
+        const p = cell.inner;
+        if (p.id === 'mist_hydrangea') {
+          ctx.save();
+          ctx.fillStyle = 'rgba(125,211,252,0.16)';
+          const rx = GRID_ORIGIN_X + Math.max(0, c - 1) * CELL_W;
+          const ry = GRID_ORIGIN_Y + Math.max(0, r - 1) * CELL_H;
+          const rw = (Math.min(COLS - 1, c + 1) - Math.max(0, c - 1) + 1) * CELL_W;
+          const rh = (Math.min(ROWS - 1, r + 1) - Math.max(0, r - 1) + 1) * CELL_H;
+          ctx.fillRect(rx, ry, rw, rh);
+          ctx.restore();
+        }
+        const drawX = p.rushing && p.rushX !== undefined ? p.rushX : p.rolling && p.rollX !== undefined ? p.rollX : pt.x;
+        const drawY = p.id === 'spiky_pinecone' && p.rolling ? gridToPixel(p.row, 0).y : pt.y;
+        drawCachedPlantSprite(ctx, p.id, drawX, drawY, 1, {
+          time: sim.battleTime,
+          attackAnim: p.attackAnimTimer > 0 ? Math.min(1, p.attackAnimTimer / 0.25) : 0,
+          punchHand: p.punchHand,
+          hpRatio: p.hp / Math.max(1, p.maxHp),
+          armed: p.armed,
+          hidden: p.hidden,
+          grown: p.grown,
+          hitFlash: p.hitFlashTimer > 0,
+          isPlantFood: p.plantFoodTimer > 0,
+          folded: p.foldedTimer > 0,
+          blinded: p.blindTimer > 0,
+          sheep: p.shepherdSheepTimer > 0,
+          octoBound: p.octoBindHp > 0,
+          netBound: (p.netBindHp ?? 0) > 0,
+          isProtectedSeed: Boolean(p.isProtectedSeed),
+          fullSpan: p.id === 'pen_ka',
+          cobCooldown: p.cobCooldown,
+          spikerockHits: p.spikerockHits,
+          charges: p.charges,
+          shadowPowered: p.shadowPowered,
+          shadowShield: (p.shadowShieldHp ?? 0) > 0,
+          imitaterTint: p.imitaterTint,
+          imitaterTimer: p.imitaterTimer,
+          petalsLit: p.petalsLit,
+          avocadoStage: p.avocadoStage,
+          chomping: (p.chomperChewTimer ?? 0) > 0,
+          permanentEmpowered: p.permanentEmpowered,
+          eclipsePhase: p.eclipsePhase,
+          plantCol: c,
+          cottonShieldRatio: (p.maxCottonShieldHp ?? 0) > 0 ? (p.cottonShieldHp ?? 0) / Math.max(1, p.maxCottonShieldHp ?? 1) : 0,
+        }, quality);
+      }
+      if (cell.outer) {
+        const o = cell.outer;
+        drawCachedPlantSprite(ctx, o.id, pt.x, pt.y, 1.05, {
+          time: sim.battleTime,
+          hpRatio: o.hp / Math.max(1, o.maxHp),
+          hitFlash: o.hitFlashTimer > 0,
+          cottonShieldRatio: (o.maxCottonShieldHp ?? 0) > 0 ? (o.cottonShieldHp ?? 0) / Math.max(1, o.maxCottonShieldHp ?? 1) : 0,
+        }, quality);
+      }
+    }
+  }
+
+  for (const g of sim.rushingGuacs) {
+    drawPlantSprite(ctx, 'guacodile', g.x, gridToPixel(g.row, 0).y, 1, { time: sim.battleTime, attackAnim: 0.9 });
+  }
+
+  for (const mw of sim.mirageWalls) {
+    if (mw.hp <= 0) continue;
+    const pt = gridToPixel(mw.row, mw.col);
+    ctx.save();
+    ctx.globalAlpha = 0.6;
+    drawRivetedPlate(ctx, pt.x - 16, pt.y - 36, 32, 72, 10, '#38bdf8', '#fef08a', 2.2);
+    ctx.restore();
+  }
+  for (const sh of sim.infinutShields) {
+    const sx = gridToPixel(0, sh.col).x;
+    drawShadedRoundRect(ctx, sx - 12, GRID_ORIGIN_Y + 6, 24, ROWS * CELL_H - 12, 10, 'rgba(34,211,238,0.42)', '#a5f3fc', 3);
+  }
+
+  for (const s of sim.tangerineSeeds) {
+    const dest = gridToPixel(s.row, s.col);
+    const t = Math.max(0, 1 - s.flightTimer / 0.45);
+    const sx = s.startX + (dest.x - s.startX) * t;
+    const sy = s.startY + (dest.y - s.startY) * t - Math.sin(t * Math.PI) * 45;
+    drawRibbedFruitBody(ctx, sx, sy, 14, 13, '#fb923c', '#7c2d12', 3);
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 18, -Math.PI / 2, -Math.PI / 2 + (s.germinateTimer / 5.0) * Math.PI * 2);
+    ctx.stroke();
+  }
+  for (const sh of sim.tangerineShells) {
+    const sy = gridToPixel(sh.row, 0).y;
+    drawRibbedFruitBody(ctx, sh.x, sy, 18, 16, '#ea580c', '#431407', 4);
+  }
+
+  // Zombies sorted by row & x (using LRU Sprite Atlas Cache)
+  const sortedZombies = [...sim.zombies].sort((a, b) => a.row - b.row || a.x - b.x);
+  for (const z of sortedZombies) {
+    const zy = gridToPixel(z.row, 0).y + z.yOffset;
+    drawCachedZombieSprite(ctx, z.id, z.x, zy, 1, {
+      time: sim.battleTime,
+      walkPhase: z.walkPhase,
+      bitePhase: z.biteAnimPhase,
+      isBiting: !z.isGargantuar && z.bitingTargetUid !== null,
+      smashProgress: z.smashWindupTimer > 0 ? 1 - z.smashWindupTimer / 1.35 : 0,
+      isSmashingImpact: z.smashCooldownTimer > 1.15,
+      hpRatio: z.hp / Math.max(1, z.maxHp),
+      armorRatio: z.maxArmorHp > 0 ? z.armorHp / z.maxArmorHp : 0,
+      hasArmor: z.armorHp > 0,
+      shieldRatio: z.maxShieldHp > 0 ? z.shieldHp / z.maxShieldHp : 0,
+      hasShield: z.shieldHp > 0,
+      enraged: z.enraged,
+      hasPole: z.hasPole,
+      poisonStacks: z.poisonStacks,
+      slowed: z.slowTimer > 0 || (z.mistSlowTimer ?? 0) > 0,
+      stunned: z.stunTimer > 0,
+      frozen: z.freezeTimer > 0,
+      isFrozenIceBlock: Boolean(z.isFrozenIceBlock),
+      buttered: (z.butterTimer ?? 0) > 0,
+      bubbled: (z.bubbleHp ?? 0) > 0,
+      underground: z.underground,
+      submerged: z.submerged,
+      paragliding: z.paragliding,
+      invisible: !z.stealthRevealed,
+      trappedShellRatio: z.trappedShellMaxHp > 0 ? z.trappedShellHp / z.trappedShellMaxHp : 0,
+      hitFlash: z.hitFlashTimer > 0,
+      dyingProgress: z.isDead ? 1 - z.dyingTimer / 0.45 : 0,
+      deathKind: z.deathKind,
+      isPunching: z.id === 'boxer_zombie' && z.boxerPunchTimer < 0.25,
+      impThrown: z.impThrown,
+      shrunk: z.shrunk,
+      sunInfected: z.sunInfected,
+      burning: (z.burnTimer ?? 0) > 0,
+      staffSpinning: (z.staffSpinTimer ?? 0) > 0,
+      stolenSunCount: z.stolenSunCount,
+      hypnotized: Boolean(z.hypnotized),
+      walkingRight: z.baseSpeed < 0 && !z.hypnotized,
+      inked: (z.inkedTimer ?? 0) > 0,
+      sleeping: (z.sleepTimer ?? 0) > 0,
+      confused: (z.confusedTimer ?? 0) > 0,
+      sapped: (z.sapTimer ?? 0) > 0,
+      tearBlinded: (z.tearBlindTimer ?? 0) > 0,
+      bossPhase: z.bossPhase,
+      flyingHeight: z.flyingHeight,
+    }, Boolean(z.isGargantuar || z.isZomboss || z.scale > 1.15), quality);
+
+    if ((z.pinnedTimer ?? 0) > 0 && !z.isDead) {
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(z.x - 16, zy + 22);
+      ctx.quadraticCurveTo(z.x - 6, zy + 2, z.x + 8, zy + 16);
+      ctx.moveTo(z.x + 15, zy + 22);
+      ctx.quadraticCurveTo(z.x + 5, zy + 4, z.x - 9, zy + 18);
+      ctx.stroke();
+    }
+
+    if (z.dropsPlantFood && !z.isDead) {
+      drawPointedPetal(ctx, z.x, zy - 50 * z.scale, 0.35, 16, 7, '#4ade80', '#14532d', '#bbf7d0', 1.6);
+    }
+
+    if (showHealthAndDamage && !z.isDead && !z.underground && !z.submerged && z.stealthRevealed) {
+      const totalMax = Math.max(1, z.maxHp + z.maxArmorHp + z.maxShieldHp);
+      const totalCur = Math.max(0, z.hp + z.armorHp + z.shieldHp);
+      if (totalCur < totalMax || z.hypnotized) {
+        const bw = Math.round(38 * Math.min(1.4, z.scale));
+        const bh = 5;
+        const bx = z.x - bw / 2;
+        const by = zy - 44 * z.scale;
+        const ratio = Math.max(0, Math.min(1, totalCur / totalMax));
+        ctx.save();
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+        ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
+        ctx.fillStyle = z.hypnotized ? '#ec4899' : ratio > 0.5 ? '#22c55e' : ratio > 0.25 ? '#facc15' : '#ef4444';
+        ctx.fillRect(bx, by, bw * ratio, bh);
+        ctx.restore();
+      }
+    }
+  }
+
+  for (const ba of sim.brokenArmors) {
+    ctx.save();
+    ctx.translate(ba.x, ba.y);
+    ctx.rotate(ba.rot);
+    ctx.globalAlpha = Math.max(0.15, Math.min(1, ba.life / 0.4));
+    drawArmorPieceGeometry(ctx, ba.kind, 22, 0.2);
+    ctx.restore();
+  }
+
+  renderBattleEffects(ctx, sim, showHealthAndDamage, isPerf);
+  ctx.restore();
+}
+
+export function renderBattleEffects(
+  ctx: CanvasRenderingContext2D,
+  sim: GameSimulationState,
+  showHealthAndDamage = true,
+  isPerf = false,
+): void {
+  // Sculpted Projectiles with Custom Geometry
+  for (const pr of sim.projectiles) {
+    const col =
+      pr.kind === 'goo' || pr.kind === 'shadow_orb' || pr.kind === 'spectral_seed' || pr.kind === 'belladonna_berry'
+        ? pr.damage >= 35
+          ? '#67e8f9'
+          : '#a855f7'
+        : pr.kind === 'kaboom_berry' || pr.kind === 'ink_berry'
+        ? '#3b82f6'
+        : pr.kind === 'cactus_spine' ||
+          pr.kind === 'cactus_needle' ||
+          pr.kind === 'poison_dart' ||
+          pr.kind === 'pokra_stinger' ||
+          pr.kind === 'artichoke_leaf' ||
+          pr.kind === 'bramble_seed' ||
+          pr.kind === 'splinter_bamboo'
+        ? '#22c55e'
+        : pr.kind === 'acid_glob'
+        ? '#84cc16'
+        : pr.kind === 'star' || pr.kind === 'kernel' || pr.kind === 'butter' || pr.kind === 'gladiator_net' || pr.kind === 'popcorn' || pr.kind === 'sap_pea' || pr.kind === 'sap_cone'
+        ? '#fde047'
+        : pr.kind === 'ember' ||
+          pr.kind === 'fire_pea' ||
+          pr.kind === 'lava' ||
+          pr.kind === 'obsidian_shard' ||
+          pr.kind === 'jester_rocket' ||
+          pr.kind === 'ember_petal' ||
+          pr.kind === 'akee_seed' ||
+          pr.kind === 'chili_flame'
+        ? '#f97316'
+        : pr.kind === 'blue_fire_pea' || pr.kind === 'winter_melon' || pr.kind === 'crystal_shard' || pr.kind === 'electric_orb' || pr.kind === 'frost_berry' || pr.kind === 'snow_pea'
+        ? '#38bdf8'
+        : pr.kind === 'boomerang' || pr.kind === 'agave_boomerang'
+        ? '#2dd4bf'
+        : pr.kind === 'guac_seed' || pr.kind === 'zucchini'
+        ? '#84cc16'
+        : pr.kind === 'sonic_ring' || pr.kind === 'roto_shot'
+        ? '#818cf8'
+        : pr.kind === 'laser' || pr.kind === 'plasma' || pr.kind === 'cyber_laser' || pr.kind === 'pomegranate' || pr.kind === 'ruby_seed' || pr.kind === 'stinger_bolt' || pr.kind === 'holly_berry' || pr.kind === 'prickly_tuna'
+        ? '#ef4444'
+        : pr.kind === 'thorn_homing' || pr.kind === 'confetti' || pr.kind === 'pitaya_orb' || pr.kind === 'thistle_down'
+        ? '#ec4899'
+        : pr.kind === 'giant_coconut' || pr.kind === 'iron_thistle'
+        ? '#78350f'
+        : pr.kind === 'cloud_spore'
+        ? '#f8fafc'
+        : '#4ade80';
+
+    const speedMag = Math.hypot(pr.vx, pr.vy) || 1;
+    const tx = -(pr.vx / speedMag) * 14;
+    const ty = -(pr.vy / speedMag) * 14;
+    ctx.save();
+    ctx.globalAlpha = 0.35;
+    drawShadedCircle(ctx, pr.x + tx, pr.y + ty, 4.5, col, 'transparent', 0, false);
+    ctx.globalAlpha = 0.18;
+    drawShadedCircle(ctx, pr.x + tx * 2, pr.y + ty * 2, 3, col, 'transparent', 0, false);
+    ctx.restore();
+
+    drawContactShadow(ctx, pr.x, pr.y + 18, 7, 3);
+    if (pr.kind === 'boomerang' || pr.kind === 'artichoke_leaf' || pr.kind === 'agave_boomerang') {
+      ctx.save();
+      ctx.translate(pr.x, pr.y);
+      ctx.rotate(sim.battleTime * 16);
+      ctx.beginPath();
+      ctx.moveTo(-11, 4);
+      ctx.quadraticCurveTo(0, -10, 11, 4);
+      ctx.quadraticCurveTo(0, -2, -11, 4);
+      ctx.closePath();
+      ctx.fillStyle = col;
+      ctx.fill();
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = darkenHex(col, 0.38);
+      ctx.stroke();
+      ctx.restore();
+    } else if (pr.kind === 'star' || pr.kind === 'roto_shot' || pr.kind === 'thistle_down') {
+      ctx.save();
+      ctx.translate(pr.x, pr.y);
+      ctx.rotate(sim.battleTime * 9);
+      ctx.fillStyle = col;
+      ctx.strokeStyle = darkenHex(col, 0.38);
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const rad = i % 2 === 0 ? 10 : 4.5;
+        const a = (Math.PI * i) / 5;
+        if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+        else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    } else if (pr.kind === 'fire_pea' || pr.kind === 'blue_fire_pea' || pr.kind === 'ember' || pr.kind === 'chili_flame') {
+      ctx.save();
+      ctx.translate(pr.x, pr.y);
+      ctx.rotate(-Math.PI / 2);
+      drawFlameTongue(
+        ctx,
+        0,
+        0,
+        9,
+        18,
+        pr.kind === 'blue_fire_pea' ? '#38bdf8' : '#f97316',
+        pr.kind === 'blue_fire_pea' ? '#e0f2fe' : '#fde047',
+        pr.kind === 'blue_fire_pea' ? '#0284c7' : '#9a3412',
+      );
+      ctx.restore();
+    } else if (pr.kind === 'melon' || pr.kind === 'winter_melon' || pr.kind === 'pineapple' || pr.kind === 'zucchini') {
+      drawRibbedFruitBody(ctx, pr.x, pr.y, 12, 10, col, darkenHex(col, 0.42), 3);
+    } else if (
+      pr.kind === 'cactus_spine' ||
+      pr.kind === 'cactus_needle' ||
+      pr.kind === 'cyber_laser' ||
+      pr.kind === 'poison_dart' ||
+      pr.kind === 'stinger_bolt' ||
+      pr.kind === 'pokra_stinger' ||
+      pr.kind === 'splinter_bamboo' ||
+      pr.kind === 'iron_thistle'
+    ) {
+      drawPointedPetal(ctx, pr.x - 9, pr.y, Math.PI / 2, 20, 4.5, col, darkenHex(col, 0.4), '#ffffff', 1.4);
+    } else {
+      const radius =
+        pr.kind === 'giant_coconut'
+          ? 15
+          : pr.kind === 'electric_orb' || pr.kind === 'pomegranate' || (pr.kind === 'spectral_seed' && pr.damage >= 35)
+          ? 11
+          : pr.kind === 'kaboom_berry' || pr.kind === 'holly_berry' || pr.kind === 'pitaya_orb' || pr.kind === 'prickly_tuna' || pr.kind === 'acid_glob'
+          ? 9
+          : 7.5;
+      drawShadedCircle(ctx, pr.x, pr.y, radius, col, darkenHex(col, 0.38), 1.8);
+    }
+  }
+
+  for (const mf of sim.muzzleFlashes) {
+    const ratio = Math.max(0, mf.life / mf.maxLife);
+    ctx.save();
+    ctx.globalAlpha = ratio * 0.85;
+    drawShadedCircle(ctx, mf.x, mf.y, mf.radius * (1.2 - ratio * 0.3), mf.color, '#ffffff', 1.4, false);
+    ctx.restore();
+  }
+
+  for (const cl of sim.fumeClouds) {
+    ctx.save();
+    const alpha = Math.max(0.15, cl.life / cl.maxLife);
+    if (cl.kind === 'laser_beam' || cl.kind === 'dark_beam') {
+      ctx.globalAlpha = alpha * 0.9;
+      const h = cl.height ?? 16;
+      const mainCol = cl.kind === 'laser_beam' ? '#ef4444' : '#7e22ce';
+      const coreCol = cl.kind === 'laser_beam' ? '#fef08a' : '#e9d5ff';
+      ctx.fillStyle = mainCol;
+      ctx.fillRect(cl.x, cl.y - h / 2, cl.radius, h);
+      ctx.fillStyle = coreCol;
+      ctx.fillRect(cl.x, cl.y - h * 0.25, cl.radius, h * 0.5);
+    } else if (cl.kind === 'steam') {
+      ctx.globalAlpha = alpha * 0.72;
+      for (let b = -2; b <= 2; b++) {
+        const bx = cl.x + b * (cl.radius * 0.28);
+        const by = cl.y + (b % 2 === 0 ? -7 : 7);
+        drawShadedCircle(ctx, bx, by, 26 + Math.abs(b) * 4, '#f8fafc', '#94a3b8', 1.6, false);
+      }
+    } else {
+      ctx.globalAlpha = alpha * 0.55;
+      const col =
+        cl.kind === 'fire'
+          ? '#f97316'
+          : cl.kind === 'explosion'
+          ? '#ef4444'
+          : cl.kind === 'ink'
+          ? '#0f172a'
+          : cl.kind === 'thyme'
+          ? '#f472b6'
+          : cl.kind === 'solar_beam'
+          ? '#facc15'
+          : cl.kind === 'shadow_bomb'
+          ? '#4c1d95'
+          : cl.kind === 'violet_shrink'
+          ? '#c084fc'
+          : '#a855f7';
+      drawShadedCircle(ctx, cl.x, cl.y, cl.radius * 0.65, col, darkenHex(col, 0.35), 1.5, false);
+    }
+    ctx.restore();
+  }
+
+  for (const arc of sim.lightningArcs) {
+    if (arc.points.length < 2) continue;
+    ctx.save();
+    ctx.strokeStyle = arc.color ?? '#38bdf8';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(arc.points[0].x, arc.points[0].y);
+    for (let i = 1; i < arc.points.length; i++) {
+      ctx.lineTo(arc.points[i].x, arc.points[i].y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (sim.activeWeather) {
+    ctx.save();
+    ctx.fillStyle =
+      sim.activeWeather === 'sandstorm'
+        ? 'rgba(217,119,6,0.16)'
+        : sim.activeWeather === 'blizzard'
+        ? 'rgba(186,230,253,0.2)'
+        : sim.activeWeather === 'wind_gust'
+        ? 'rgba(224,242,254,0.12)'
+        : 'rgba(168,85,247,0.12)';
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.restore();
+  }
+
+  // Sun Orbs with crisp pointed solar-ray corona (Zero shadowBlur)
+  for (const s of sim.suns) {
+    const r = s.amount <= 25 ? 14 : 19;
+    drawContactShadow(ctx, s.x, s.y + r + 10, r * 0.75, 5);
+    const spin = sim.battleTime * 1.1 + s.uid;
+    for (let i = 0; i < 8; i++) {
+      const a = (Math.PI * 2 * i) / 8 + spin;
+      drawPointedPetal(ctx, s.x, s.y, a, r * 1.48, r * 0.34, '#facc15', '#ca8a04', '#fef9c3', 1.2);
+    }
+    drawShadedCircle(ctx, s.x, s.y, r, '#fde047', '#b45309', 2);
+  }
+
+  // Coin Orbs
+  for (const c of sim.coins) {
+    const r = c.kind === 'gold' ? 16 : 13;
+    const spinX = Math.max(0.35, Math.abs(Math.cos(sim.battleTime * 4 + c.uid)));
+    const main = c.kind === 'gold' ? '#facc15' : '#cbd5e1';
+    const edge = c.kind === 'gold' ? '#a16207' : '#475569';
+    drawContactShadow(ctx, c.x, c.y + r + 5, r * 0.7 * spinX, 4);
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.scale(spinX, 1);
+    drawShadedCircle(ctx, 0, 0, r, main, edge, 2.2);
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.62, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = edge;
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('$', 0, 1);
+    ctx.restore();
+  }
+
+  for (let pi = 0; pi < sim.particles.length; pi++) {
+    if (isPerf && pi % 2 === 1) continue;
+    const pt = sim.particles[pi];
+    ctx.save();
+    ctx.globalAlpha = pt.alpha;
+    ctx.fillStyle = pt.color;
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, pt.size * 0.65, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 15px sans-serif';
+  for (const ft of sim.floatingTexts) {
+    if (!showHealthAndDamage && ft.text.startsWith('-')) continue;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, ft.life / ft.maxLife);
+    ctx.fillStyle = ft.color;
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 3;
+    ctx.strokeText(ft.text, ft.x, ft.y);
+    ctx.fillText(ft.text, ft.x, ft.y);
+    ctx.restore();
+  }
+
+  if (sim.flagBannerTimer > 0) {
+    drawRivetedPlate(ctx, CANVAS_W / 2 - 280, 148, 560, 48, 12, '#991b1b', '#fca5a5', 2.4, '#fde047');
+    ctx.fillStyle = '#fef2f2';
+    ctx.font = 'bold 20px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(sim.flagBannerText, CANVAS_W / 2, 179);
+  }
+}
+
+export function drawCrazyDavePortrait(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  time: number,
+): void {
+  const s = size * 0.42;
+  const bob = Math.sin(time * 2.8) * s * 0.04;
+  ctx.save();
+  ctx.translate(cx, cy + bob);
+
+  // Sculpted broad shoulders + crumpled collared polo & pocket + crooked tie
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.72, s * 0.96);
+  ctx.quadraticCurveTo(-s * 0.72, s * 0.4, -s * 0.32, s * 0.34);
+  ctx.lineTo(s * 0.32, s * 0.34);
+  ctx.quadraticCurveTo(s * 0.72, s * 0.4, s * 0.72, s * 0.96);
+  ctx.closePath();
+  ctx.fillStyle = makeLinearShade(ctx, -s * 0.7, s * 0.34, s * 0.7, s * 0.96, '#f1f5f9');
+  ctx.fill();
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = '#334155';
+  ctx.stroke();
+
+  // Polo collar flaps & knotted red tie
+  ctx.fillStyle = '#cbd5e1';
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.24, s * 0.34);
+  ctx.lineTo(-s * 0.06, s * 0.52);
+  ctx.lineTo(-s * 0.32, s * 0.56);
+  ctx.closePath();
+  ctx.moveTo(s * 0.24, s * 0.34);
+  ctx.lineTo(s * 0.06, s * 0.52);
+  ctx.lineTo(s * 0.32, s * 0.56);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#dc2626';
+  ctx.strokeStyle = '#7f1d1d';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.08, s * 0.4);
+  ctx.lineTo(s * 0.08, s * 0.4);
+  ctx.lineTo(s * 0.14, s * 0.86);
+  ctx.lineTo(0, s * 0.94);
+  ctx.lineTo(-s * 0.14, s * 0.86);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Ears & tousled brown hair tufts
+  drawShadedCircle(ctx, -s * 0.46, -s * 0.04, s * 0.12, '#fdba74', '#9a3412', 2);
+  drawShadedCircle(ctx, s * 0.46, -s * 0.04, s * 0.12, '#fdba74', '#9a3412', 2);
+
+  // Sculpted cheeks & cranium
+  drawShadedCircle(ctx, 0, -s * 0.06, s * 0.45, '#fed7aa', '#9a3412', 2.4);
+
+  // Wild asymmetrical eyes + bushy brown eyebrows + bulbous nose
+  drawArticulatedEyes(ctx, -s * 0.16, s * 0.15, -s * 0.15, s * 0.098, false, true);
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 3.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.28, -s * 0.28);
+  ctx.quadraticCurveTo(-s * 0.16, -s * 0.36, -s * 0.04, -s * 0.26);
+  ctx.moveTo(s * 0.04, -s * 0.24);
+  ctx.quadraticCurveTo(s * 0.16, -s * 0.32, s * 0.27, -s * 0.25);
+  ctx.stroke();
+  drawShadedCircle(ctx, 0, -s * 0.02, s * 0.11, '#fb923c', '#9a3412', 1.8);
+
+  // Shaggy layered chestnut beard & mustache curls
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.42, s * 0.06);
+  ctx.quadraticCurveTo(-s * 0.5, s * 0.44, -s * 0.16, s * 0.54);
+  ctx.quadraticCurveTo(0, s * 0.64, s * 0.16, s * 0.54);
+  ctx.quadraticCurveTo(s * 0.5, s * 0.44, s * 0.42, s * 0.06);
+  ctx.quadraticCurveTo(0, s * 0.16, -s * 0.42, s * 0.06);
+  ctx.closePath();
+  ctx.fillStyle = makeLinearShade(ctx, -s * 0.4, s * 0.06, s * 0.4, s * 0.6, '#92400e');
+  ctx.fill();
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = '#451a03';
+  ctx.stroke();
+
+  // Grinning teeth inside beard
+  ctx.fillStyle = '#fef9c3';
+  ctx.strokeStyle = '#451a03';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.arc(0, s * 0.14, s * 0.22, 0.08 * Math.PI, 0.92 * Math.PI);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // 3D Cylindrical Cooking Saucepan Helmet with oval rim, steel rivets & handle
+  ctx.save();
+  ctx.translate(-s * 0.04, -s * 0.46);
+  ctx.rotate(-0.18);
+  drawShadedRoundRect(ctx, s * 0.44, -s * 0.2, s * 0.5, s * 0.11, 4, '#475569', '#0f172a', 2);
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.46, 0);
+  ctx.lineTo(-s * 0.48, -s * 0.36);
+  ctx.lineTo(s * 0.48, -s * 0.36);
+  ctx.lineTo(s * 0.46, 0);
+  ctx.closePath();
+  ctx.fillStyle = makeLinearShade(ctx, -s * 0.48, -s * 0.2, s * 0.48, -s * 0.2, '#94a3b8');
+  ctx.fill();
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = '#334155';
+  ctx.stroke();
+  // Rolled pan rim & underside ellipse
+  ctx.beginPath();
+  ctx.ellipse(0, 0, s * 0.49, s * 0.09, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#475569';
+  ctx.fill();
+  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = '#1e293b';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(0, -s * 0.36, s * 0.48, s * 0.08, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.restore();
+}
+
+export function renderTitleBackdrop(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  time: number,
+): void {
+  const sky = ctx.createLinearGradient(0, 0, 0, height);
+  sky.addColorStop(0, '#070b1a');
+  sky.addColorStop(0.55, '#1e293b');
+  sky.addColorStop(1, '#14532d');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, width, height);
+
+  const groundY = height * 0.62;
+
+  // Distant Moon with Craters, Subtle Halo Rings & Twinkling Stars
+  for (let i = 0; i < 56; i++) {
+    const h1 = Math.sin(i * 12.9898 + 1.3) * 43758.5453;
+    const h2 = Math.sin(i * 78.233 + 5.7) * 43758.5453;
+    const sx = (h1 - Math.floor(h1)) * width;
+    const sy = (h2 - Math.floor(h2)) * (groundY - 24);
+    ctx.fillStyle = `rgba(248,250,252,${0.35 + 0.45 * Math.sin(time * 2 + i)})`;
+    ctx.fillRect(sx, sy, i % 4 === 0 ? 2.6 : 1.6, i % 4 === 0 ? 2.6 : 1.6);
+  }
+  const mx = width * 0.86;
+  const my = height * 0.14;
+  ctx.fillStyle = 'rgba(254,249,195,0.08)';
+  ctx.beginPath();
+  ctx.arc(mx, my, 46, 0, Math.PI * 2);
+  ctx.fill();
+  drawShadedCircle(ctx, mx, my, 28, '#fef9c3', '#fde68a', 0, false);
+  ctx.fillStyle = 'rgba(202,138,4,0.22)';
+  ctx.beginPath();
+  ctx.arc(mx - 8, my - 6, 6, 0, Math.PI * 2);
+  ctx.arc(mx + 10, my + 7, 4, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Layered Suburban House with Chimney, Porch Eaves & Warm Lit Windows
+  const hx0 = width * 0.42;
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(hx0 + 28, groundY - 128, 22, 40); // Chimney
+  ctx.beginPath();
+  ctx.moveTo(hx0, groundY);
+  ctx.lineTo(hx0, groundY - 70);
+  ctx.lineTo(hx0 + width * 0.11, groundY - 124);
+  ctx.lineTo(hx0 + width * 0.22, groundY - 70);
+  ctx.lineTo(hx0 + width * 0.22, groundY);
+  ctx.closePath();
+  ctx.fill();
+  // Roof eaves & lit attic + living room windows
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(hx0 - 10, groundY - 72, width * 0.22 + 20, 8);
+  ctx.fillStyle = 'rgba(250,204,21,0.58)';
+  ctx.fillRect(hx0 + width * 0.045, groundY - 52, 26, 26);
+  ctx.fillRect(hx0 + width * 0.145, groundY - 52, 26, 26);
+  ctx.fillRect(hx0 + width * 0.098, groundY - 96, 18, 18);
+
+  // Layered Tree Canopy Silhouettes + Hedge + White Picket Fence
+  for (let tx = 0; tx <= width; tx += 140) {
+    ctx.fillStyle = '#0b3b24';
+    ctx.beginPath();
+    ctx.arc(tx + 40, groundY - 18, 34, Math.PI, 0);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#15803d';
+  for (let hx = 0; hx <= width; hx += 36) {
+    ctx.beginPath();
+    ctx.arc(hx, groundY - 4, 20, Math.PI, 0);
+    ctx.fill();
+  }
+  ctx.fillStyle = 'rgba(226,232,240,0.28)';
+  ctx.fillRect(0, groundY - 16, width, 4);
+  for (let px = 8; px < width; px += 28) {
+    ctx.fillRect(px, groundY - 22, 8, 22);
+  }
+
+  // Alternating Mowed Suburban Lawn Strips
+  ctx.fillStyle = '#166534';
+  ctx.fillRect(0, groundY, width, height - groundY);
+  ctx.fillStyle = '#15803d';
+  ctx.fillRect(0, groundY + 14, width, 28);
+  ctx.fillStyle = '#14532d';
+  ctx.fillRect(0, groundY + 66, width, 34);
+
+  // Showcase Scene on the Right (keeping left third clear for menu UI)
+  const rx = width * 0.72;
+  if (width >= 640) {
+    drawPlantSprite(ctx, 'sunflower', rx - 180, groundY + 14, 1.35, { time });
+    drawPlantSprite(ctx, 'peashooter', rx - 80, groundY + 16, 1.35, { time });
+    drawPlantSprite(ctx, 'obsidian_fig', rx + 18, groundY + 20, 1.38, { time, charges: 4 });
+    drawPlantSprite(ctx, 'celerystalker', rx + 115, groundY + 26, 1.35, {
+      time,
+      hidden: false,
+      attackAnim: (Math.sin(time * 6) + 1) * 0.35,
+    });
+    drawZombieSprite(ctx, 'conehead', rx + 235, groundY + 10, 1.32, { time, hasArmor: true });
+  }
+}
