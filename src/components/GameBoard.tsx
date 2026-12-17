@@ -24,6 +24,7 @@ import { useDeviceMode } from '../game/useDeviceMode';
 import {
   CANVAS_H,
   CANVAS_W,
+  CanvasViewport,
   activateMechaPeaClone,
   advanceWaveEarly,
   applyCottonShield,
@@ -32,6 +33,7 @@ import {
   clearAllBattleTimersAndEntities,
   collectCoinAtPoint,
   collectSunAtPoint,
+  computeCanvasViewport,
   createGameSimulation,
   executeMetalLettuceSwap,
   fireBananaLauncher,
@@ -142,6 +144,16 @@ export function GameBoard({
     zombossPhase: 1 as 1 | 2 | 3,
   }));
   const device = useDeviceMode();
+  const isCompact = device.isMobileUI;
+  const isCompactRef = useRef(isCompact);
+  isCompactRef.current = isCompact;
+  const viewportRef = useRef<CanvasViewport>({
+    viewW: CANVAS_W,
+    viewH: CANVAS_H,
+    offsetX: 0,
+    offsetY: 0,
+    scale: 1,
+  });
   const isPortraitMobile = device.isPortrait && (device.isTouchDevice || device.viewportWidth < 860);
   const showKeyHints = !device.isTouchDevice;
   const [victoryOutcome, setVictoryOutcome] = useState<VictoryOutcome | null>(null);
@@ -267,9 +279,24 @@ export function GameBoard({
     let lastTs = performance.now();
     let hudAccum = 0;
 
+    const syncCanvasBackingSize = (activeDpr: number) => {
+      const vp = computeCanvasViewport(
+        canvas.clientWidth || window.innerWidth || CANVAS_W,
+        canvas.clientHeight || window.innerHeight || CANVAS_H,
+        isCompactRef.current ? 16 : 0,
+      );
+      viewportRef.current = vp;
+      const targetW = Math.max(1, Math.round(vp.viewW * activeDpr));
+      const targetH = Math.max(1, Math.round(vp.viewH * activeDpr));
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+      return vp;
+    };
+
     const dpr = getQualityDpr(settings.quality);
-    canvas.width = CANVAS_W * dpr;
-    canvas.height = CANVAS_H * dpr;
+    syncCanvasBackingSize(dpr);
     let pausedFrameDrawn = false;
 
     const loop = (now: number) => {
@@ -283,12 +310,19 @@ export function GameBoard({
           if (ctx) {
             const curSettings = settingsRef.current;
             const activeDpr = getQualityDpr(curSettings.quality);
+            const vp = syncCanvasBackingSize(activeDpr);
             ctx.setTransform(activeDpr, 0, 0, activeDpr, 0, 0);
-            renderGameScene(ctx, sim, hoverRef.current, {
-              screenShake: curSettings.screenShake,
-              showHealthAndDamage: curSettings.showHealthAndDamage,
-              quality: curSettings.quality,
-            });
+            renderGameScene(
+              ctx,
+              sim,
+              hoverRef.current,
+              {
+                screenShake: curSettings.screenShake,
+                showHealthAndDamage: curSettings.showHealthAndDamage,
+                quality: curSettings.quality,
+              },
+              vp,
+            );
           }
           pausedFrameDrawn = true;
         }
@@ -311,16 +345,19 @@ export function GameBoard({
       if (ctx) {
         const curSettings = settingsRef.current;
         const activeDpr = getQualityDpr(curSettings.quality);
-        if (canvas.width !== CANVAS_W * activeDpr) {
-          canvas.width = CANVAS_W * activeDpr;
-          canvas.height = CANVAS_H * activeDpr;
-        }
+        const vp = syncCanvasBackingSize(activeDpr);
         ctx.setTransform(activeDpr, 0, 0, activeDpr, 0, 0);
-        renderGameScene(ctx, sim, hoverRef.current, {
-          screenShake: curSettings.screenShake,
-          showHealthAndDamage: curSettings.showHealthAndDamage,
-          quality: curSettings.quality,
-        });
+        renderGameScene(
+          ctx,
+          sim,
+          hoverRef.current,
+          {
+            screenShake: curSettings.screenShake,
+            showHealthAndDamage: curSettings.showHealthAndDamage,
+            quality: curSettings.quality,
+          },
+          vp,
+        );
       }
 
       hudAccum += rawDt;
@@ -394,7 +431,7 @@ export function GameBoard({
   const handleCanvasMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const pos = getLogicalMousePos(e.clientX, e.clientY, canvas.getBoundingClientRect());
+    const pos = getLogicalMousePos(e.clientX, e.clientY, canvas.getBoundingClientRect(), viewportRef.current);
     const sim = simRef.current;
     // Hover sun & coin collection QoL
     if (collectSunAtPoint(sim, pos.x, pos.y, 40)) {
@@ -438,7 +475,7 @@ export function GameBoard({
     const sim = simRef.current;
     if (sim.phase !== 'playing') return;
 
-    const pos = getLogicalMousePos(e.clientX, e.clientY, canvas.getBoundingClientRect());
+    const pos = getLogicalMousePos(e.clientX, e.clientY, canvas.getBoundingClientRect(), viewportRef.current);
     if (collectSunAtPoint(sim, pos.x, pos.y, 44)) {
       syncHud();
       return;
@@ -555,24 +592,10 @@ export function GameBoard({
     }
   };
 
-  const isCompact = device.isMobileUI;
-
   return (
-    <div className="fixed inset-0 h-[100dvh] w-[100vw] overflow-hidden bg-gradient-to-b from-stone-950 via-emerald-950/30 to-stone-950 text-stone-100 select-none">
-      {/* Garden Canvas Stage: Fullscreen on Desktop, Scaled ~20% Out & Safe-Area Framed on Mobile */}
-      <div
-        className={isCompact ? 'flex h-full w-full items-center justify-center' : 'h-full w-full'}
-        style={
-          isCompact
-            ? {
-                paddingTop: 'calc(max(0.25rem, env(safe-area-inset-top)) + 44px)',
-                paddingBottom: 'calc(max(0.25rem, env(safe-area-inset-bottom)) + 40px)',
-                paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
-                paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
-              }
-            : undefined
-        }
-      >
+    <div className="fixed inset-0 h-[100dvh] w-[100vw] overflow-hidden bg-stone-950 text-stone-100 select-none">
+      {/* True 100vw x 100dvh Full-Bleed Garden Canvas Stage (zero black bars on PC & mobile) */}
+      <div className="h-full w-full">
         <canvas
           ref={canvasRef}
           data-testid="battle-canvas"
@@ -590,11 +613,7 @@ export function GameBoard({
             setPlantFoodActive(false);
             syncHud();
           }}
-          className={
-            isCompact
-              ? 'block aspect-[16/9] max-h-full max-w-full w-auto h-full touch-none rounded-xl border border-stone-800/80 shadow-2xl'
-              : 'block h-full w-full touch-none'
-          }
+          className="block h-full w-full touch-none"
         />
       </div>
 

@@ -21,6 +21,7 @@ import {
   CELL_H,
   CELL_W,
   COLS,
+  CanvasViewport,
   GRID_ORIGIN_X,
   GRID_ORIGIN_Y,
   MOWER_X,
@@ -29,11 +30,11 @@ import {
   clearAllBattleTimersAndEntities,
   collectCoinAtPoint,
   collectSunAtPoint,
+  computeCanvasViewport,
   createGameSimulation,
   createPlantInstance,
   getLogicalMousePos,
   getPlantCost,
-  gridToPixel,
   pixelToGrid,
   plantSeedAt,
   shovelAt,
@@ -65,13 +66,13 @@ const TUTORIAL_SETUPS: Record<TutorialLevelNum, TutorialSetup> = {
     levelNum: 1,
     title: 'Nivel 1 · Soles y Defensa',
     deck: ['sunflower', 'peashooter'],
-    activeRows: [2],
+    activeRows: [0, 1, 2, 3, 4],
   },
   2: {
     levelNum: 2,
     title: 'Nivel 2 · Pala y Muro',
     deck: ['sunflower', 'peashooter', 'wallnut'],
-    activeRows: [1, 2, 3],
+    activeRows: [0, 1, 2, 3, 4],
   },
   3: {
     levelNum: 3,
@@ -87,15 +88,18 @@ interface TutorialRuntimeState {
   l1PlantedSunflower: boolean;
   l1CollectedSun: boolean;
   l1PlantedPeashooter: boolean;
+  l1PeashooterRow: number;
   l1WaveSpawned: boolean;
   l1BonusSunTimer: number;
   // Level 2 checkpoints
   l2ShoveledMisplaced: boolean;
   l2PlantedWallnut: boolean;
+  l2WallnutRow: number;
   l2WaveSpawned: boolean;
   // Level 3 checkpoints
   l3UsedPlantFood: boolean;
   l3RunnerSpawned: boolean;
+  l3RunnerRow: number;
   l3MowerTriggered: boolean;
   l3FinalWaveSpawned: boolean;
   // Completion
@@ -132,33 +136,37 @@ function createTutorialSimulation(levelNum: TutorialLevelNum, defaultSpeed: 1 | 
     l1PlantedSunflower: false,
     l1CollectedSun: false,
     l1PlantedPeashooter: false,
+    l1PeashooterRow: 2,
     l1WaveSpawned: false,
-    l1BonusSunTimer: 3.5,
+    l1BonusSunTimer: 2.5,
     l2ShoveledMisplaced: false,
     l2PlantedWallnut: false,
+    l2WallnutRow: 2,
     l2WaveSpawned: false,
     l3UsedPlantFood: false,
     l3RunnerSpawned: false,
+    l3RunnerRow: 4,
     l3MowerTriggered: false,
     l3FinalWaveSpawned: false,
     levelDone: false,
   };
 
   if (levelNum === 1) {
-    sim.sun = 50;
-    sim.plantFood = 0;
-    sim.skySunTimer = 4.5;
-  } else if (levelNum === 2) {
+    // Enough sun from second 0 to plant Girasol (50) + Lanzaguisantes (100) right away without stalling
     sim.sun = 150;
     sim.plantFood = 0;
-    sim.skySunTimer = 5.5;
+    sim.skySunTimer = 4.0;
+  } else if (levelNum === 2) {
+    sim.sun = 225;
+    sim.plantFood = 0;
+    sim.skySunTimer = 5.0;
     // Pre-place 1 Girasol and 1 misplaced Lanzaguisantes right at the front
     sim.grid[2][0].inner = createPlantInstance(sim, 'sunflower', 2, 0);
     sim.grid[2][7].inner = createPlantInstance(sim, 'peashooter', 2, 7);
   } else {
-    sim.sun = 225;
+    sim.sun = 300;
     sim.plantFood = 2;
-    sim.skySunTimer = 6.0;
+    sim.skySunTimer = 5.5;
     for (const r of [1, 2, 3]) {
       sim.grid[r][0].inner = createPlantInstance(sim, 'sunflower', r, 0);
       sim.grid[r][2].inner = createPlantInstance(sim, 'peashooter', r, 2);
@@ -206,11 +214,11 @@ function getGuidance(
   if (tut.levelNum === 1) {
     if (!tut.l1PlantedSunflower) {
       return {
-        message: 'Paso 1/3: Toca el Girasol y plántalo en la casilla iluminada.',
+        message: 'Paso 1/3: Toca el Girasol y plántalo en cualquier casilla libre del jardín.',
         highlightSlot: selectedSlot === 0 ? null : 0,
         highlightShovel: false,
         highlightPlantFood: false,
-        targetCell: selectedSlot === 0 ? { row: 2, col: 1 } : null,
+        targetCell: selectedSlot === 0 && canPlantAt(sim, 'sunflower', 2, 1) ? { row: 2, col: 1 } : null,
         highlightSun: false,
         highlightMowerRow: null,
       };
@@ -228,11 +236,12 @@ function getGuidance(
     }
     if (!tut.l1PlantedPeashooter) {
       return {
-        message: 'Paso 3/3: Selecciona el Lanzaguisantes y plántalo frente al Girasol.',
+        message: 'Paso 3/3: Selecciona el Lanzaguisantes y plántalo en cualquier casilla libre.',
         highlightSlot: selectedSlot === 1 ? null : 1,
         highlightShovel: false,
         highlightPlantFood: false,
-        targetCell: selectedSlot === 1 ? { row: 2, col: 2 } : null,
+        targetCell:
+          selectedSlot === 1 && canPlantAt(sim, 'peashooter', 2, 2) ? { row: 2, col: 2 } : null,
         highlightSun: false,
         highlightMowerRow: null,
       };
@@ -251,28 +260,28 @@ function getGuidance(
   if (tut.levelNum === 2) {
     if (!tut.l2ShoveledMisplaced) {
       return {
-        message: 'Paso 1/3: Selecciona la Pala y quita el Lanzaguisantes mal puesto al frente.',
+        message: 'Paso 1/3: Selecciona la Pala y quita el Lanzaguisantes adelantado (o cualquier planta).',
         highlightSlot: null,
         highlightShovel: !shovelActive,
         highlightPlantFood: false,
-        targetCell: shovelActive ? { row: 2, col: 7 } : null,
+        targetCell: shovelActive && sim.grid[2][7].inner ? { row: 2, col: 7 } : null,
         highlightSun: false,
         highlightMowerRow: null,
       };
     }
     if (!tut.l2PlantedWallnut) {
       return {
-        message: 'Paso 2/3: Selecciona la Nuez y colócala en el centro para frenar al Caracono.',
+        message: 'Paso 2/3: Selecciona la Nuez y colócala en cualquier casilla libre para frenar al Caracono.',
         highlightSlot: selectedSlot === 2 ? null : 2,
         highlightShovel: false,
         highlightPlantFood: false,
-        targetCell: selectedSlot === 2 ? { row: 2, col: 5 } : null,
+        targetCell: selectedSlot === 2 && canPlantAt(sim, 'wallnut', 2, 5) ? { row: 2, col: 5 } : null,
         highlightSun: false,
         highlightMowerRow: null,
       };
     }
     return {
-      message: 'Paso 3/3: Cubre los 3 carriles con Lanzaguisantes y resiste la oleada.',
+      message: 'Paso 3/3: Cubre tus carriles con Lanzaguisantes y resiste la oleada.',
       highlightSlot: sim.sun >= 100 ? 1 : null,
       highlightShovel: false,
       highlightPlantFood: false,
@@ -285,24 +294,24 @@ function getGuidance(
   // Level 3
   if (!tut.l3UsedPlantFood) {
     return {
-      message: 'Paso 1/3: Activa Nutriente y tócalo sobre el Lanzaguisantes iluminado.',
+      message: 'Paso 1/3: Activa Nutriente y tócalo sobre cualquier planta aliada.',
       highlightSlot: null,
       highlightShovel: false,
       highlightPlantFood: !plantFoodActive && sim.plantFood > 0,
-      targetCell: plantFoodActive ? { row: 2, col: 2 } : null,
+      targetCell: plantFoodActive && sim.grid[2][2].inner ? { row: 2, col: 2 } : null,
       highlightSun: false,
       highlightMowerRow: null,
     };
   }
   if (!tut.l3MowerTriggered) {
     return {
-      message: 'Paso 2/3: ¡Mira el carril inferior! La Podadora barre toda la fila al contacto.',
+      message: `Paso 2/3: ¡Mira el carril ${tut.l3RunnerRow + 1}! La Podadora barre toda la fila al contacto.`,
       highlightSlot: null,
       highlightShovel: false,
       highlightPlantFood: false,
       targetCell: null,
       highlightSun: false,
-      highlightMowerRow: 4,
+      highlightMowerRow: tut.l3RunnerRow,
     };
   }
   return {
@@ -324,8 +333,20 @@ export function TutorialBoard({
 }: TutorialBoardProps) {
   const device = useDeviceMode();
   const isCompact = device.isMobileUI;
+  const isCompactRef = useRef(isCompact);
+  isCompactRef.current = isCompact;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hoverRef = useRef<HoverInfo | null>(null);
+  const viewportRef = useRef<CanvasViewport>({
+    viewW: CANVAS_W,
+    viewH: CANVAS_H,
+    offsetX: 0,
+    offsetY: 0,
+    scale: 1,
+  });
 
   const [levelNum, setLevelNum] = useState<TutorialLevelNum>(1);
   const initialRef = useRef(createTutorialSimulation(1, settings.defaultSpeed));
@@ -353,6 +374,7 @@ export function TutorialBoard({
     document.body.dataset.state = 'playing';
     return () => {
       document.body.dataset.state = 'title';
+      clearAllBattleTimersAndEntities(simRef.current);
     };
   }, []);
 
@@ -364,7 +386,7 @@ export function TutorialBoard({
 
   const loadTutorialLevel = (nextLv: TutorialLevelNum) => {
     clearAllBattleTimersAndEntities(simRef.current);
-    const created = createTutorialSimulation(nextLv, settings.defaultSpeed);
+    const created = createTutorialSimulation(nextLv, settingsRef.current.defaultSpeed);
     simRef.current = created.sim;
     tutRef.current = created.tut;
     setLevelNum(nextLv);
@@ -389,9 +411,23 @@ export function TutorialBoard({
     let lastTs = performance.now();
     let hudAccum = 0;
 
-    const dpr = getQualityDpr(settings.quality);
-    canvas.width = CANVAS_W * dpr;
-    canvas.height = CANVAS_H * dpr;
+    const syncCanvasBackingSize = (activeDpr: number) => {
+      const vp = computeCanvasViewport(
+        canvas.clientWidth || window.innerWidth || CANVAS_W,
+        canvas.clientHeight || window.innerHeight || CANVAS_H,
+        isCompactRef.current ? 16 : 0,
+      );
+      viewportRef.current = vp;
+      const targetW = Math.max(1, Math.round(vp.viewW * activeDpr));
+      const targetH = Math.max(1, Math.round(vp.viewH * activeDpr));
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+      return vp;
+    };
+
+    syncCanvasBackingSize(getQualityDpr(settingsRef.current.quality));
 
     const loop = (now: number) => {
       const rawDt = Math.min(0.1, (now - lastTs) / 1000);
@@ -402,19 +438,17 @@ export function TutorialBoard({
       if (!tut.levelDone && sim.phase === 'playing') {
         stepSimulation(sim, rawDt);
 
-        // Tutorial-specific wave orchestration & checkpoints
         const dt = rawDt * sim.simulationSpeed;
         if (tut.levelNum === 1) {
-          // Help player gather sun smoothly without waiting too long
           if (tut.l1PlantedSunflower && !tut.l1PlantedPeashooter && sim.sun < 100) {
             tut.l1BonusSunTimer -= dt;
             if (tut.l1BonusSunTimer <= 0 && sim.suns.filter((s) => !s.collected).length < 2) {
-              tut.l1BonusSunTimer = 2.8;
+              tut.l1BonusSunTimer = 2.6;
               sim.suns.push({
                 uid: sim.nextUid++,
-                x: GRID_ORIGIN_X + 2.5 * CELL_W,
+                x: GRID_ORIGIN_X + 3.6 * CELL_W,
                 y: 85,
-                targetY: GRID_ORIGIN_Y + 2 * CELL_H + 15,
+                targetY: GRID_ORIGIN_Y + 1.4 * CELL_H,
                 amount: 50,
                 lifetime: 14,
                 maxLifetime: 14,
@@ -426,8 +460,9 @@ export function TutorialBoard({
           }
           if (tut.l1PlantedPeashooter && !tut.l1WaveSpawned) {
             tut.l1WaveSpawned = true;
-            spawnZombie(sim, 'basic', 2, CANVAS_W - 45);
-            spawnZombie(sim, 'basic', 2, CANVAS_W + 95);
+            const targetRow = tut.l1PeashooterRow;
+            spawnZombie(sim, 'basic', targetRow, CANVAS_W - 45);
+            spawnZombie(sim, 'basic', targetRow, CANVAS_W + 95);
           }
           if (tut.l1WaveSpawned && sim.zombies.every((z) => z.isDead)) {
             tut.levelDone = true;
@@ -436,9 +471,12 @@ export function TutorialBoard({
         } else if (tut.levelNum === 2) {
           if (tut.l2PlantedWallnut && !tut.l2WaveSpawned) {
             tut.l2WaveSpawned = true;
-            spawnZombie(sim, 'conehead', 2, CANVAS_W - 35);
-            spawnZombie(sim, 'basic', 1, CANVAS_W + 65);
-            spawnZombie(sim, 'basic', 3, CANVAS_W + 95);
+            const mainRow = tut.l2WallnutRow;
+            const rowAbove = mainRow > 0 ? mainRow - 1 : mainRow + 1;
+            const rowBelow = mainRow < ROWS - 1 ? mainRow + 1 : mainRow - 1;
+            spawnZombie(sim, 'conehead', mainRow, CANVAS_W - 35);
+            spawnZombie(sim, 'basic', rowAbove, CANVAS_W + 65);
+            spawnZombie(sim, 'basic', rowBelow, CANVAS_W + 95);
           }
           if (tut.l2WaveSpawned && sim.zombies.every((z) => z.isDead)) {
             tut.levelDone = true;
@@ -447,10 +485,19 @@ export function TutorialBoard({
         } else if (tut.levelNum === 3) {
           if (tut.l3UsedPlantFood && !tut.l3RunnerSpawned) {
             tut.l3RunnerSpawned = true;
-            // Spawn fast zombie on empty lane 4 so player watches the lawnmower trigger cleanly
-            spawnZombie(sim, 'runner', 4, MOWER_X + 420);
+            const idleRow =
+              sim.lawnmowers[4]?.state === 'idle'
+                ? 4
+                : sim.lawnmowers.findIndex((m) => m.state === 'idle');
+            const chosenRow = idleRow >= 0 ? idleRow : 4;
+            tut.l3RunnerRow = chosenRow;
+            spawnZombie(sim, 'runner', chosenRow, MOWER_X + 420);
           }
-          if (tut.l3RunnerSpawned && !tut.l3MowerTriggered && sim.lawnmowers[4]?.state !== 'idle') {
+          if (
+            tut.l3RunnerSpawned &&
+            !tut.l3MowerTriggered &&
+            sim.lawnmowers[tut.l3RunnerRow]?.state !== 'idle'
+          ) {
             tut.l3MowerTriggered = true;
           }
           if (tut.l3MowerTriggered && !tut.l3FinalWaveSpawned) {
@@ -466,30 +513,25 @@ export function TutorialBoard({
         }
       }
 
-      // Render world + custom tutorial highlights onto canvas
       const ctx = canvas.getContext('2d');
       if (ctx) {
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        renderGameScene(ctx, sim, hoverRef.current, {
-          screenShake: settings.screenShake,
-          showHealthAndDamage: settings.showHealthAndDamage,
-          quality: settings.quality,
-        });
+        const curSettings = settingsRef.current;
+        const activeDpr = getQualityDpr(curSettings.quality);
+        const vp = syncCanvasBackingSize(activeDpr);
+        ctx.setTransform(activeDpr, 0, 0, activeDpr, 0, 0);
+        renderGameScene(
+          ctx,
+          sim,
+          hoverRef.current,
+          {
+            screenShake: curSettings.screenShake,
+            showHealthAndDamage: curSettings.showHealthAndDamage,
+            quality: curSettings.quality,
+          },
+          vp,
+        );
 
-        const setup = TUTORIAL_SETUPS[tut.levelNum];
         const pulse = 0.5 + 0.5 * Math.sin(now / 170);
-
-        // Softly dim inactive lanes so player focuses immediately on active rows
-        if (setup.activeRows.length < ROWS) {
-          for (let r = 0; r < ROWS; r++) {
-            if (setup.activeRows.includes(r)) continue;
-            ctx.save();
-            ctx.fillStyle = 'rgba(8, 12, 20, 0.54)';
-            ctx.fillRect(GRID_ORIGIN_X, GRID_ORIGIN_Y + r * CELL_H, COLS * CELL_W, CELL_H);
-            ctx.restore();
-          }
-        }
-
         const guide = getGuidance(
           sim,
           tut,
@@ -498,7 +540,10 @@ export function TutorialBoard({
           toolRef.current.plantFoodActive,
         );
 
-        // Pulsing Target Tile Halo + Bouncing Arrow
+        ctx.save();
+        ctx.translate(vp.offsetX, vp.offsetY);
+
+        // Pulsing Target Tile Halo + Bouncing Arrow (visual guide only, never blocks other valid tiles!)
         if (guide.targetCell) {
           const tx = GRID_ORIGIN_X + guide.targetCell.col * CELL_W;
           const ty = GRID_ORIGIN_Y + guide.targetCell.row * CELL_H;
@@ -509,7 +554,6 @@ export function TutorialBoard({
           ctx.fillRect(tx + 4, ty + 4, CELL_W - 8, CELL_H - 8);
           ctx.strokeRect(tx + 4, ty + 4, CELL_W - 8, CELL_H - 8);
 
-          // Bouncing downward arrow above target cell
           const cx = tx + CELL_W / 2;
           const tipY = ty + 14 - pulse * 10;
           ctx.fillStyle = '#fde047';
@@ -543,7 +587,7 @@ export function TutorialBoard({
           }
         }
 
-        // Highlight Lawnmower on Lane 4 during Level 3 showcase
+        // Highlight Lawnmower during Level 3 showcase
         if (guide.highlightMowerRow !== null) {
           const r = guide.highlightMowerRow;
           const my = GRID_ORIGIN_Y + r * CELL_H + CELL_H * 0.5;
@@ -555,6 +599,8 @@ export function TutorialBoard({
           ctx.stroke();
           ctx.restore();
         }
+
+        ctx.restore();
       }
 
       hudAccum += rawDt;
@@ -576,20 +622,19 @@ export function TutorialBoard({
     raf = requestAnimationFrame(loop);
     return () => {
       cancelAnimationFrame(raf);
-      clearAllBattleTimersAndEntities(simRef.current);
     };
-  }, [levelNum, settings.quality, settings.screenShake, settings.showHealthAndDamage]);
+  }, [levelNum]);
 
   const handleCanvasMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const pos = getLogicalMousePos(e.clientX, e.clientY, canvas.getBoundingClientRect());
+    const pos = getLogicalMousePos(e.clientX, e.clientY, canvas.getBoundingClientRect(), viewportRef.current);
     const sim = simRef.current;
     const tut = tutRef.current;
-    if (collectSunAtPoint(sim, pos.x, pos.y, 44)) {
+    if (collectSunAtPoint(sim, pos.x, pos.y, 40)) {
       tut.l1CollectedSun = true;
     }
-    collectCoinAtPoint(sim, pos.x, pos.y, 44);
+    collectCoinAtPoint(sim, pos.x, pos.y, 40);
 
     if (e.pointerType !== 'mouse') return;
     const cell = pixelToGrid(pos.x, pos.y);
@@ -599,7 +644,6 @@ export function TutorialBoard({
       return;
     }
     const plantId = slotIdx !== null ? sim.seedSlots[slotIdx]?.plantId ?? null : null;
-    const rowAllowed = TUTORIAL_SETUPS[tut.levelNum].activeRows.includes(cell.row);
     hoverRef.current = {
       row: cell.row,
       col: cell.col,
@@ -608,7 +652,7 @@ export function TutorialBoard({
       plantFoodActive: pf,
       cobAiming: false,
       aimMode: null,
-      canPlace: Boolean(plantId && rowAllowed && canPlantAt(sim, plantId, cell.row, cell.col)),
+      canPlace: Boolean(plantId && canPlantAt(sim, plantId, cell.row, cell.col)),
     };
   };
 
@@ -620,33 +664,27 @@ export function TutorialBoard({
     const tut = tutRef.current;
     if (sim.phase !== 'playing' || tut.levelDone) return;
 
-    const pos = getLogicalMousePos(e.clientX, e.clientY, canvas.getBoundingClientRect());
-    if (collectSunAtPoint(sim, pos.x, pos.y, 48)) {
-      tut.l1CollectedSun = true;
-      return;
-    }
-    collectCoinAtPoint(sim, pos.x, pos.y, 48);
-
+    const pos = getLogicalMousePos(e.clientX, e.clientY, canvas.getBoundingClientRect(), viewportRef.current);
     const cell = pixelToGrid(pos.x, pos.y);
+
+    // Always collect suns & coins on tap, but only swallow the click if no active planting/tool action targets a grid tile
+    const hasActiveTool = shovelActive || plantFoodActive || selectedSlot !== null;
+    if (collectSunAtPoint(sim, pos.x, pos.y, hasActiveTool ? 30 : 48)) {
+      tut.l1CollectedSun = true;
+      if (!hasActiveTool || !cell) return;
+    }
+    collectCoinAtPoint(sim, pos.x, pos.y, 44);
+
     if (!cell) return;
 
-    const allowedRows = TUTORIAL_SETUPS[tut.levelNum].activeRows;
-    if (!allowedRows.includes(cell.row)) {
-      setTransientAlert('En este paso del tutorial solo están activos los carriles iluminados.');
-      return;
-    }
-
     if (shovelActive) {
-      // In Level 2 first step, guide specifically to the misplaced Peashooter first
-      if (tut.levelNum === 2 && !tut.l2ShoveledMisplaced && (cell.row !== 2 || cell.col !== 7)) {
-        setTransientAlert('Quita primero el Lanzaguisantes iluminado de la derecha (col. 8).');
-        return;
-      }
       if (shovelAt(sim, cell.row, cell.col)) {
-        if (tut.levelNum === 2 && cell.row === 2 && cell.col === 7) {
+        if (tut.levelNum === 2) {
           tut.l2ShoveledMisplaced = true;
         }
         setShovelActive(false);
+      } else {
+        setTransientAlert('Toca una casilla que tenga una planta para retirarla.');
       }
       return;
     }
@@ -655,27 +693,31 @@ export function TutorialBoard({
       if (triggerPlantFood(sim, cell.row, cell.col)) {
         tut.l3UsedPlantFood = true;
         setPlantFoodActive(false);
+      } else {
+        setTransientAlert('Toca sobre una planta aliada para darle Nutriente.');
       }
       return;
     }
 
     if (selectedSlot !== null) {
       const slotPlant = sim.seedSlots[selectedSlot]?.plantId;
-      if (tut.levelNum === 1 && !tut.l1PlantedSunflower && slotPlant === 'sunflower') {
-        if (cell.row !== 2 || cell.col !== 1) {
-          setTransientAlert('Coloca este primer Girasol en la casilla iluminada.');
-          return;
-        }
-      }
       const res = plantSeedAt(sim, selectedSlot, cell.row, cell.col);
       if (res.ok) {
         if (tut.levelNum === 1) {
           if (slotPlant === 'sunflower') tut.l1PlantedSunflower = true;
-          if (slotPlant === 'peashooter') tut.l1PlantedPeashooter = true;
+          if (slotPlant === 'peashooter') {
+            tut.l1PlantedPeashooter = true;
+            tut.l1PeashooterRow = cell.row;
+          }
         } else if (tut.levelNum === 2 && slotPlant === 'wallnut') {
           tut.l2PlantedWallnut = true;
+          tut.l2WallnutRow = cell.row;
         }
         setSelectedSlot(null);
+      } else if (res.reason === 'occupied') {
+        setTransientAlert('Esa casilla ya está ocupada; elige una casilla libre.');
+      } else if (res.reason === 'no_sun') {
+        setTransientAlert('No tienes suficientes soles todavía.');
       }
     }
   };
@@ -686,21 +728,9 @@ export function TutorialBoard({
   const setup = TUTORIAL_SETUPS[levelNum];
 
   return (
-    <div className="fixed inset-0 h-[100dvh] w-[100vw] overflow-hidden bg-gradient-to-b from-stone-950 via-emerald-950/30 to-stone-950 text-stone-100 select-none">
-      {/* Canvas Stage */}
-      <div
-        className={isCompact ? 'flex h-full w-full items-center justify-center' : 'h-full w-full'}
-        style={
-          isCompact
-            ? {
-                paddingTop: 'calc(max(0.25rem, env(safe-area-inset-top)) + 44px)',
-                paddingBottom: 'calc(max(0.25rem, env(safe-area-inset-bottom)) + 36px)',
-                paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
-                paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
-              }
-            : undefined
-        }
-      >
+    <div className="fixed inset-0 h-[100dvh] w-[100vw] overflow-hidden bg-stone-950 text-stone-100 select-none">
+      {/* Fullscreen 100vw x 100dvh Canvas Stage (zero black bars) */}
+      <div className="h-full w-full">
         <canvas
           ref={canvasRef}
           data-testid="tutorial-canvas"
@@ -715,11 +745,7 @@ export function TutorialBoard({
             setShovelActive(false);
             setPlantFoodActive(false);
           }}
-          className={
-            isCompact
-              ? 'block aspect-[16/9] max-h-full max-w-full w-auto h-full touch-none rounded-xl border border-stone-800/80 shadow-2xl'
-              : 'block h-full w-full touch-none'
-          }
+          className="block h-full w-full touch-none"
         />
       </div>
 
@@ -782,7 +808,7 @@ export function TutorialBoard({
                   <span className="text-[11px] font-bold text-amber-200 font-mono-nums">{cost}</span>
                   {onCooldown && (
                     <span
-                      className="absolute inset-x-0 bottom-0 bg-black/55"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/55"
                       style={{
                         height: `${Math.min(100, Math.round((slot.cooldownRemaining / Math.max(0.1, slot.cooldownTotal)) * 100))}%`,
                       }}
@@ -949,7 +975,7 @@ export function TutorialBoard({
                 </h2>
                 <p className="mt-1.5 text-xs text-stone-300">
                   {levelNum === 1
-                    ? 'Ahora aprenderás a usar la Pala y defender 3 carriles con la Nuez.'
+                    ? 'Ahora aprenderás a usar la Pala y defender con la Nuez.'
                     : '¡Último entrenamiento! Descubre el Nutriente y las Podadoras en los 5 carriles.'}
                 </p>
                 <div className="mt-4 flex justify-center gap-2.5">

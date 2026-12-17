@@ -1791,3 +1791,70 @@ test('22. Scaled zombie hitboxes, deathKind transitions, pause freezing, and bes
   }
   assert.equal(WORLD_THEMES.moon_base_z.celestial, 'earth');
 });
+
+test('23. Universal First-Zombie Death Gate across worlds (plant kill & lawnmower kill) and gentle early L1-L2 difficulty', () => {
+  // Check Ancient Egypt L1-L2 have zero Bucketheads and zero Boxers, and gentle openings
+  for (const lv of [1, 2]) {
+    const cfg = buildLevelConfig('ancient_egypt', lv);
+    assert.equal(cfg.waves.some((w) => w.enemyId === 'buckethead'), false, `Unexpected buckethead in L${lv}`);
+    assert.equal(cfg.waves.some((w) => w.enemyId === 'boxer_zombie'), false, `Unexpected boxer in L${lv}`);
+  }
+
+  // Case A: First zombie spawns at 12s; while alive past 25s, NO 2nd zombie spawns; once killed by plant/damage, timer resumes cleanly
+  for (const worldId of ['ancient_egypt', 'neon_mixtape_tour', 'medieval_kingdom']) {
+    const sim = createGameSimulation({
+      mode: 'campaign',
+      worldId,
+      levelNum: 2,
+      selectedPlants: INITIAL_STARTER_PLANTS,
+    });
+    // Step to 12.2s -> exactly 1st zombie spawns alone
+    for (let i = 0; i < 244; i++) stepSimulation(sim, 0.05);
+    assert.equal(sim.firstZombieSpawned, true);
+    assert.equal(sim.firstZombieDefeated, false);
+    assert.equal(sim.zombies.length, 1);
+    const firstZ = sim.zombies[0];
+    // Keep 1st zombie alive artificially (heal it) past 25s -> still ONLY 1 zombie!
+    for (let i = 0; i < 260; i++) {
+      firstZ.hp = firstZ.maxHp;
+      stepSimulation(sim, 0.05);
+    }
+    assert.equal(sim.zombies.filter((z) => !z.isDead).length, 1, `2nd zombie spawned early in ${worldId}`);
+
+    // Now kill 1st zombie -> next tick unlocks gate and resumes remaining wave queue ~3s later
+    damageZombie(sim, firstZ, 99999);
+    assert.equal(firstZ.isDead, true);
+    stepSimulation(sim, 0.05);
+    assert.equal(sim.firstZombieDefeated, true);
+    // Immediately after Z1 dies, Z2 hasn't dumped on the exact same frame (3s buffer)
+    assert.equal(sim.zombies.filter((z) => !z.isDead).length, 0);
+    // Step 3.5s -> Z2 arrives!
+    for (let i = 0; i < 70; i++) stepSimulation(sim, 0.05);
+    assert.ok(sim.zombies.filter((z) => !z.isDead).length >= 1, `2nd zombie failed to resume in ${worldId}`);
+  }
+
+  // Case B: Lawnmower kill also unlocks the First-Zombie Gate (after holding waves past Z2's scheduled time)
+  const mowerSim = createGameSimulation({
+    mode: 'campaign',
+    worldId: 'ancient_egypt',
+    levelNum: 2,
+    selectedPlants: INITIAL_STARTER_PLANTS,
+  });
+  for (let i = 0; i < 244; i++) stepSimulation(mowerSim, 0.05); // 12.2s
+  assert.equal(mowerSim.zombies.length, 1);
+  const z1 = mowerSim.zombies[0];
+  // Keep Z1 alive past 25s (after waves[1].time = 20.5s) -> still only 1 zombie
+  for (let i = 0; i < 260; i++) {
+    z1.hp = z1.maxHp;
+    stepSimulation(mowerSim, 0.05);
+  }
+  assert.equal(mowerSim.zombies.filter((z) => !z.isDead).length, 1);
+  z1.x = 225; // Move right into lawnmower trigger zone
+  for (let i = 0; i < 20; i++) stepSimulation(mowerSim, 0.05);
+  assert.equal(z1.isDead, true);
+  assert.equal(mowerSim.firstZombieDefeated, true);
+  // Step 3.5s -> remaining waves re-baselined to +3.0s resume Z2!
+  for (let i = 0; i < 70; i++) stepSimulation(mowerSim, 0.05);
+  assert.ok(mowerSim.zombies.filter((z) => !z.isDead).length >= 1);
+});
+

@@ -50,11 +50,59 @@ export function pixelToGrid(px: number, py: number): { row: number; col: number 
   return { row, col };
 }
 
+export interface CanvasViewport {
+  viewW: number;
+  viewH: number;
+  offsetX: number;
+  offsetY: number;
+  scale: number;
+}
+
+export function computeCanvasViewport(cssW: number, cssH: number, padY = 0): CanvasViewport {
+  const safeW = Math.max(1, cssW);
+  const safeH = Math.max(1, cssH);
+  const baseH = CANVAS_H + padY * 2;
+  const aspect = safeW / safeH;
+  const baseAspect = CANVAS_W / baseH;
+
+  if (aspect >= baseAspect) {
+    // Wider than 16:9 (e.g., 19.5:9 / 20:9 mobile landscape): fit height, expand horizontal world margins
+    const viewH = baseH;
+    const viewW = Math.max(CANVAS_W, Math.round(viewH * aspect));
+    return {
+      viewW,
+      viewH,
+      offsetX: (viewW - CANVAS_W) / 2,
+      offsetY: padY,
+      scale: safeH / viewH,
+    };
+  }
+  // Taller than 16:9: fit width, expand top sky & bottom ground margins
+  const viewW = CANVAS_W;
+  const viewH = Math.max(baseH, Math.round(viewW / aspect));
+  return {
+    viewW,
+    viewH,
+    offsetX: 0,
+    offsetY: (viewH - CANVAS_H) / 2,
+    scale: safeW / viewW,
+  };
+}
+
 export function getLogicalMousePos(
   clientX: number,
   clientY: number,
   rect: { left: number; top: number; width: number; height: number },
+  viewport?: CanvasViewport,
 ): { x: number; y: number } {
+  if (viewport) {
+    const scaleX = rect.width > 0 ? viewport.viewW / rect.width : 1;
+    const scaleY = rect.height > 0 ? viewport.viewH / rect.height : 1;
+    return {
+      x: (clientX - rect.left) * scaleX - viewport.offsetX,
+      y: (clientY - rect.top) * scaleY - viewport.offsetY,
+    };
+  }
   const scaleX = rect.width > 0 ? CANVAS_W / rect.width : 1;
   const scaleY = rect.height > 0 ? CANVAS_H / rect.height : 1;
   return {
@@ -156,6 +204,9 @@ export function clearAllBattleTimersAndEntities(sim: GameSimulationState): void 
   sim.mirageWalls = [];
   sim.portals = {};
   sim.spawnQueue = [];
+  sim.firstZombieSpawned = false;
+  sim.firstZombieUid = null;
+  sim.firstZombieDefeated = false;
   sim.activeWeather = null;
   sim.weatherTimer = sim.levelMode === 'chaos' ? 13 : 26;
   sim.activeWeatherDuration = 0;
@@ -302,6 +353,9 @@ export function createGameSimulation(opts: CreateSimulationOptions): GameSimulat
     portals: {},
     spawnQueue: opts.mode === 'campaign' ? [...level.waves] : [],
     totalSpawns: opts.mode === 'campaign' ? level.waves.length : 0,
+    firstZombieSpawned: false,
+    firstZombieUid: null,
+    firstZombieDefeated: false,
     lawnmowers: createInitialLawnmowers(),
     seedSlots,
     floatingTexts: [],
@@ -4551,8 +4605,29 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
     }
   }
 
+  // Universal First-Zombie Death Gate:
+  // On ALL 38 worlds & levels, the 1st zombie spawns alone and NO other zombie spawns until it dies (plant or lawnmower).
+  if (sim.mode === 'campaign' && sim.firstZombieSpawned && !sim.firstZombieDefeated) {
+    const firstZ = sim.zombies.find((z) => z.uid === sim.firstZombieUid);
+    if (!firstZ || firstZ.isDead || firstZ.hypnotized) {
+      sim.firstZombieDefeated = true;
+      sim.firstZombieUid = null;
+      if (sim.spawnQueue.length > 0) {
+        const nextScheduled = sim.spawnQueue[0].time;
+        const desiredNext = sim.battleTime + 3.0;
+        if (desiredNext > nextScheduled) {
+          const shift = desiredNext - nextScheduled;
+          for (const queued of sim.spawnQueue) {
+            queued.time = Number((queued.time + shift).toFixed(2));
+          }
+        }
+      }
+    }
+  }
+
   // Wave Spawner (campaign) with Runtime Anti-Spam WaveDirector Guard
-  while (sim.spawnQueue.length > 0 && sim.spawnQueue[0].time <= sim.battleTime) {
+  const allowWaveSpawner = !sim.firstZombieSpawned || Boolean(sim.firstZombieDefeated);
+  while (allowWaveSpawner && sim.spawnQueue.length > 0 && sim.spawnQueue[0].time <= sim.battleTime) {
     const entry: WaveSpawnEntry = sim.spawnQueue[0];
     const def = ALL_ENEMIES_DB[entry.enemyId];
     const isBoxer = entry.enemyId === 'boxer_zombie';
@@ -4615,7 +4690,13 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
       sim.flagBannerTimer = 3.0;
       sim.flagBannerText = '¡SE ACERCA UNA GRAN OLEADA DE ZOMBIS!';
     }
-    spawnZombie(sim, entry.enemyId, row, CANVAS_W - 15, Boolean(entry.dropsPlantFood));
+    const spawned = spawnZombie(sim, entry.enemyId, row, CANVAS_W - 15, Boolean(entry.dropsPlantFood));
+    if (sim.mode === 'campaign' && !sim.firstZombieSpawned) {
+      sim.firstZombieSpawned = true;
+      sim.firstZombieUid = spawned.uid;
+      sim.firstZombieDefeated = false;
+      break;
+    }
   }
 
   // Step pending ash_flower rebirths

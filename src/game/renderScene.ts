@@ -24,6 +24,7 @@ import {
   CELL_H,
   CELL_W,
   COLS,
+  CanvasViewport,
   GRID_ORIGIN_X,
   GRID_ORIGIN_Y,
   ROWS,
@@ -36,6 +37,7 @@ export function renderGameScene(
   sim: GameSimulationState,
   hover: HoverInfo | null,
   renderSettings?: RenderSettings,
+  viewport?: CanvasViewport,
 ): void {
   const th = getWorldTheme(sim.worldId);
   const allowShake = renderSettings?.screenShake !== false;
@@ -44,6 +46,52 @@ export function renderGameScene(
   const quality = renderSettings?.quality ?? 'standard';
 
   ctx.save();
+  if (viewport && (viewport.viewW !== CANVAS_W || viewport.viewH !== CANVAS_H)) {
+    const { viewW, viewH, offsetX, offsetY } = viewport;
+    const horizonScreenY = offsetY + GRID_ORIGIN_Y + 8;
+
+    // Seamless full-bleed ground base (no black bars anywhere)
+    ctx.fillStyle = sim.timeOfDay === 'night' ? darkenHex(th.rightMarginCol, 0.35) : th.rightMarginCol;
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    // Seamless full-bleed sky gradient across entire extended viewport
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonScreenY);
+    if (sim.timeOfDay === 'night' && th.celestial === 'sun') {
+      skyGrad.addColorStop(0, '#070a19');
+      skyGrad.addColorStop(0.6, darkenHex(th.skyMid, 0.55));
+      skyGrad.addColorStop(1, darkenHex(th.skyBot, 0.45));
+    } else {
+      skyGrad.addColorStop(0, th.skyTop);
+      skyGrad.addColorStop(0.55, th.skyMid);
+      skyGrad.addColorStop(1, th.skyBot);
+    }
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, viewW, horizonScreenY);
+
+    // Left patio extension strip (for widescreen phones)
+    if (offsetX > 0) {
+      ctx.fillStyle = makeLinearShade(ctx, 0, offsetY + GRID_ORIGIN_Y, offsetX + GRID_ORIGIN_X, offsetY + GRID_ORIGIN_Y, th.patioBg);
+      ctx.fillRect(0, offsetY + GRID_ORIGIN_Y, offsetX + 2, ROWS * CELL_H + 65 + Math.max(0, viewH - (offsetY + CANVAS_H)));
+      ctx.strokeStyle = th.patioLine;
+      ctx.lineWidth = 1.6;
+      for (let rowIdx = 0; rowIdx * 36 < ROWS * CELL_H + 60; rowIdx++) {
+        const fy = offsetY + GRID_ORIGIN_Y + rowIdx * 36;
+        ctx.beginPath();
+        ctx.moveTo(0, fy);
+        ctx.lineTo(offsetX + 2, fy);
+        ctx.stroke();
+      }
+      // Subtle right-side lane extensions so zombies emerge naturally from extended lawn
+      for (let r = 0; r < ROWS; r++) {
+        const ry = offsetY + GRID_ORIGIN_Y + r * CELL_H;
+        ctx.fillStyle = r % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.06)';
+        ctx.fillRect(offsetX + CANVAS_W - 2, ry, Math.max(0, viewW - (offsetX + CANVAS_W) + 2), CELL_H);
+      }
+    }
+
+    ctx.translate(offsetX, offsetY);
+  }
+
   if (allowShake && sim.cameraShakeTimer > 0 && sim.cameraShakeIntensity > 0) {
     const mag = sim.cameraShakeIntensity * Math.min(1, sim.cameraShakeTimer / 0.22);
     const sx = (Math.sin(sim.battleTime * 95) * 0.7 + Math.cos(sim.battleTime * 143) * 0.3) * mag;

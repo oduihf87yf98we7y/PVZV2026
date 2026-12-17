@@ -1385,6 +1385,9 @@ export interface GameSimulationState {
   portals: PortalPair;
   spawnQueue: WaveSpawnEntry[];
   totalSpawns: number;
+  firstZombieSpawned?: boolean;
+  firstZombieUid?: number | null;
+  firstZombieDefeated?: boolean;
   lawnmowers: Lawnmower[];
   seedSlots: SeedSlotState[];
   floatingTexts: FloatingText[];

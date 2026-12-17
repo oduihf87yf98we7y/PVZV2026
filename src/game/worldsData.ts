@@ -1156,7 +1156,7 @@ export function buildLevelConfig(worldId: string, levelNum: number): LevelConfig
   // WaveDirector Phase 1: First 32.0s ONLY Tier 1 (threatCost <= 2), max 1 per lane, zero Boxers
   const openingTimes = levelMode === 'last_stand' ? [4.0, 9.0, 14.0] : [12.0, 20.5, 28.5];
   for (let i = 0; i < openingTimes.length; i++) {
-    const enemyId: BaseZombieId = i === 2 && clampedLevel >= 2 ? 'conehead' : 'basic';
+    const enemyId: BaseZombieId = i === 2 && clampedLevel >= 3 ? 'conehead' : 'basic';
     waves.push({
       time: openingTimes[i],
       enemyId,
@@ -1165,23 +1165,27 @@ export function buildLevelConfig(worldId: string, levelNum: number): LevelConfig
     });
   }
 
-  let cursorTime = levelMode === 'last_stand' ? 20.0 : 35.0;
+  let cursorTime =
+    levelMode === 'last_stand'
+      ? 20.0
+      : clampedLevel === 1
+      ? 40.0
+      : clampedLevel === 2
+      ? 38.0
+      : 36.0;
   let lastBoxerTime = -999;
   let lastTitanTime = -999;
   let titansSpawned = 0;
 
   // Filtered candidate pools strictly separated by Tier (no Titans inside normal pools)
-  const tier1Pool: BaseZombieId[] = ['basic', 'conehead', 'runner'];
-  const tier2Pool: Array<BaseZombieId | WorldExtraZombieId> = [
-    'buckethead',
-    'polevaulter',
-    world.worldZombieIds[0],
-  ];
+  // Smooth progression: L1 introduces basics + worldZombieIds[0], L2 adds coneheads & worldSpecial, L3 adds buckethead/polevaulter/boxer
+  const tier1Pool: BaseZombieId[] = clampedLevel === 1 ? ['basic', 'runner'] : ['basic', 'conehead', 'runner'];
+  const tier2Pool: Array<BaseZombieId | WorldExtraZombieId> = [world.worldZombieIds[0]];
   if (clampedLevel >= 2) {
     tier2Pool.push(world.worldSpecialId, world.worldZombieIds[1]);
   }
   if (clampedLevel >= 3) {
-    tier2Pool.push('newspaper', 'chicken_wrangler', ...specialRoster.slice(0, 4));
+    tier2Pool.push('buckethead', 'polevaulter', 'newspaper', 'chicken_wrangler', ...specialRoster.slice(0, 4));
     if (getEnemyThreatCost(world.worldZombieIds[2]) < 7) {
       tier2Pool.push(world.worldZombieIds[2]);
     }
@@ -1191,7 +1195,7 @@ export function buildLevelConfig(worldId: string, levelNum: number): LevelConfig
   if (clampedLevel >= 8) tier2Pool.push('centurion_tortoise');
 
   const elitePool: Array<BaseZombieId | WorldExtraZombieId> = [];
-  if (allowBoxer) elitePool.push('boxer_zombie');
+  if (allowBoxer && clampedLevel >= 3) elitePool.push('boxer_zombie');
   if (clampedLevel >= 3 && getEnemyThreatCost(world.worldZombieIds[2]) >= 7) {
     elitePool.push(world.worldZombieIds[2]);
   }
@@ -1211,10 +1215,10 @@ export function buildLevelConfig(worldId: string, levelNum: number): LevelConfig
     allowElite: boolean,
   ): EnemyId => {
     const h = deterministicHash(seed);
-    if (allowElite && budgetLeft >= 7 && elitePool.length > 0 && time >= 32.0 && h < 0.24) {
+    if (allowElite && clampedLevel >= 3 && budgetLeft >= 7 && elitePool.length > 0 && time >= 32.0 && h < 0.26) {
       const candidate = elitePool[Math.floor(deterministicHash(seed + 11) * elitePool.length) % elitePool.length];
       if (candidate === 'boxer_zombie') {
-        if (allowBoxer && time - lastBoxerTime >= 9.0) {
+        if (allowBoxer && clampedLevel >= 3 && time - lastBoxerTime >= 9.0) {
           lastBoxerTime = time;
           return candidate;
         }
@@ -1222,7 +1226,8 @@ export function buildLevelConfig(worldId: string, levelNum: number): LevelConfig
         return candidate;
       }
     }
-    if (budgetLeft >= 3 && tier2Pool.length > 0 && (h < 0.62 || clampedLevel >= 4)) {
+    const tier2Chance = clampedLevel === 1 ? 0.35 : clampedLevel === 2 ? 0.45 : clampedLevel === 3 ? 0.55 : 0.72;
+    if (budgetLeft >= 3 && tier2Pool.length > 0 && h < tier2Chance) {
       const candidates = tier2Pool.filter((id) => getEnemyThreatCost(id) <= budgetLeft);
       if (candidates.length > 0) {
         return candidates[Math.floor(deterministicHash(seed + 19) * candidates.length) % candidates.length];
@@ -1236,36 +1241,47 @@ export function buildLevelConfig(worldId: string, levelNum: number): LevelConfig
   };
 
   for (let f = 1; f <= flagCount; f++) {
-    const waveBudget = 6 + clampedLevel * 1.4 + f * 2.5;
+    const worldScale = Math.min(2.5, (world.index - 1) * 0.06);
+    const waveBudget =
+      clampedLevel === 1
+        ? 5
+        : clampedLevel === 2
+        ? 7
+        : clampedLevel === 3
+        ? 9 + f
+        : 6.5 + clampedLevel * 1.35 + f * 2.3 + worldScale;
     let remainingBudget = Math.round(waveBudget);
     let stepIndex = 0;
     let waveElites = 0;
 
-    while (remainingBudget > 0 && stepIndex < 16) {
+    while (
+      (remainingBudget > 0 ||
+        (cursorTime >= 32.0 &&
+          (!waves.some((wv) => wv.enemyId === world.worldZombieIds[0]) ||
+            (clampedLevel >= 2 && !waves.some((wv) => wv.enemyId === world.worldSpecialId)) ||
+            (clampedLevel >= 2 && !waves.some((wv) => wv.enemyId === world.worldZombieIds[1])) ||
+            (clampedLevel >= 3 && f === flagCount && !waves.some((wv) => wv.enemyId === world.worldZombieIds[2]))))) &&
+      stepIndex < 16
+    ) {
       const seed = world.index * 500 + clampedLevel * 70 + f * 17 + stepIndex;
-      const allowEliteHere = waveElites < 1 && stepIndex >= 2;
+      const allowEliteHere = clampedLevel >= 3 && waveElites < 1 && stepIndex >= 2;
       let enemyId: EnemyId;
 
-      if (
-        (levelMode === 'ambush' && stepIndex === 2 && f === flagCount) ||
-        (clampedLevel >= 2 &&
-          f === 1 &&
-          stepIndex === 1 &&
-          cursorTime >= 32.0 &&
-          !waves.some((wv) => wv.enemyId === world.worldSpecialId))
-      ) {
+      if (levelMode === 'ambush' && stepIndex === 2 && f === flagCount) {
         enemyId = world.worldSpecialId;
       } else if (
-        f === 1 &&
-        stepIndex === 0 &&
         cursorTime >= 32.0 &&
         !waves.some((wv) => wv.enemyId === world.worldZombieIds[0])
       ) {
         enemyId = world.worldZombieIds[0];
       } else if (
         clampedLevel >= 2 &&
-        f === 1 &&
-        stepIndex === 2 &&
+        cursorTime >= 32.0 &&
+        !waves.some((wv) => wv.enemyId === world.worldSpecialId)
+      ) {
+        enemyId = world.worldSpecialId;
+      } else if (
+        clampedLevel >= 2 &&
         cursorTime >= 32.0 &&
         !waves.some((wv) => wv.enemyId === world.worldZombieIds[1])
       ) {
@@ -1273,11 +1289,22 @@ export function buildLevelConfig(worldId: string, levelNum: number): LevelConfig
       } else if (
         clampedLevel >= 3 &&
         f === flagCount &&
-        stepIndex === 2 &&
+        stepIndex >= 2 &&
         cursorTime >= 32.0 &&
         !waves.some((wv) => wv.enemyId === world.worldZombieIds[2])
       ) {
         enemyId = world.worldZombieIds[2];
+      } else if (
+        allowBoxer &&
+        clampedLevel === 4 &&
+        f === flagCount &&
+        stepIndex >= 3 &&
+        cursorTime >= 32.0 &&
+        cursorTime - lastBoxerTime >= 9.0 &&
+        !waves.some((wv) => wv.enemyId === 'boxer_zombie')
+      ) {
+        lastBoxerTime = cursorTime;
+        enemyId = 'boxer_zombie';
       } else {
         enemyId = pickBudgetedEnemy(remainingBudget, cursorTime, seed, allowEliteHere);
       }
@@ -1291,16 +1318,23 @@ export function buildLevelConfig(worldId: string, levelNum: number): LevelConfig
         time: Number(cursorTime.toFixed(1)),
         enemyId,
         row: pickDirectorRow(cursorTime, isElite, world.index * 1000 + f * 50 + stepIndex),
-        dropsPlantFood: stepIndex === 3,
+        dropsPlantFood: stepIndex === 3 || (clampedLevel <= 2 && stepIndex === 1),
       });
 
-      const baseInterval = Math.max(2.1, 4.3 - clampedLevel * 0.22 - (world.index > 20 ? 0.2 : 0));
-      cursorTime += baseInterval + (isElite ? 1.4 : 0);
+      const baseInterval =
+        clampedLevel === 1
+          ? 5.6
+          : clampedLevel === 2
+          ? 5.0
+          : clampedLevel === 3
+          ? 4.4
+          : Math.max(2.1, 4.35 - clampedLevel * 0.22 - (world.index > 20 ? 0.2 : 0));
+      cursorTime += baseInterval + (isElite ? 1.5 : 0);
       stepIndex += 1;
     }
 
     // Flag Wave announcement + surge
-    cursorTime += 3.2;
+    cursorTime += clampedLevel <= 2 ? 4.5 : 3.2;
     waves.push({
       time: Number(cursorTime.toFixed(1)),
       enemyId: 'flag',
@@ -1309,9 +1343,16 @@ export function buildLevelConfig(worldId: string, levelNum: number): LevelConfig
       dropsPlantFood: true,
     });
 
-    let surgeBudget = Math.round(waveBudget * 1.45);
+    let surgeBudget =
+      clampedLevel === 1
+        ? 6
+        : clampedLevel === 2
+        ? 8
+        : clampedLevel === 3
+        ? 11
+        : Math.round(waveBudget * 1.38);
     let surgeStep = 0;
-    let surgeTime = cursorTime + 0.9;
+    let surgeTime = cursorTime + (clampedLevel <= 2 ? 1.6 : 0.9);
     let surgeElites = 0;
 
     // Controlled Zombot Boss + World Gargantuar injection ONLY at Final Flag (f === flagCount)
@@ -1353,7 +1394,7 @@ export function buildLevelConfig(worldId: string, levelNum: number): LevelConfig
 
     while (surgeBudget > 0 && surgeStep < 14) {
       const seed = world.index * 3000 + clampedLevel * 120 + f * 31 + surgeStep;
-      const allowEliteHere = surgeElites < 1 && surgeStep >= 1;
+      const allowEliteHere = clampedLevel >= 3 && surgeElites < 1 && surgeStep >= 1;
       const enemyId = pickBudgetedEnemy(surgeBudget, surgeTime, seed, allowEliteHere);
       const cost = getEnemyThreatCost(enemyId);
       const isElite = cost >= 7;
@@ -1367,7 +1408,17 @@ export function buildLevelConfig(worldId: string, levelNum: number): LevelConfig
         dropsPlantFood: surgeStep === 2 && f < flagCount,
       });
 
-      surgeTime += isElite ? 2.6 : 1.75;
+      const surgeGap =
+        clampedLevel === 1
+          ? 3.0
+          : clampedLevel === 2
+          ? 2.6
+          : clampedLevel === 3
+          ? 2.2
+          : isElite
+          ? 2.6
+          : 1.75;
+      surgeTime += surgeGap;
       surgeStep += 1;
     }
 
