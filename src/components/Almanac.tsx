@@ -330,8 +330,13 @@ export function Almanac({ unlockedPlants, onBack }: AlmanacProps) {
             <div className="mt-4 grid grid-cols-1 gap-5 lg:grid-cols-12">
               {/* Left Parchment Page: Animated Grid */}
               <div className="lg:col-span-7 xl:col-span-8 grid content-start self-start grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 max-h-[620px] overflow-y-auto pr-1.5">
-                {tab === 'plants'
-                  ? filteredPlants.map((id, idx) => {
+                {tab === 'plants' ? (
+                  filteredPlants.length === 0 ? (
+                    <div className="col-span-full rounded-xl border border-dashed border-[#b99c67] bg-[#efe1be]/60 p-6 text-center text-xs font-semibold text-[#5b3f24]">
+                      No se encontraron plantas con ese filtro o búsqueda.
+                    </div>
+                  ) : (
+                    filteredPlants.map((id, idx) => {
                       const def = PLANTS_DB[id];
                       const unlocked = unlockedPlants.includes(id);
                       const active = selectedPlant === id;
@@ -368,44 +373,51 @@ export function Almanac({ unlockedPlants, onBack }: AlmanacProps) {
                         </button>
                       );
                     })
-                  : filteredEnemies.map((id, idx) => {
-                      const def = ALL_ENEMIES_DB[id];
-                      const active = selectedEnemy === id;
-                      return (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedEnemy(id);
-                            setSelectionPop((n) => n + 1);
-                          }}
-                          className={`flex items-center gap-2 rounded-xl border-2 p-2 text-left shadow-xs cursor-pointer ${
-                            active
-                              ? 'border-violet-700 bg-[#eadcf7] ring-2 ring-violet-500/40'
-                              : 'border-[#cbb07b] bg-[#fbf3df]/90 hover:border-violet-600 hover:bg-[#f4ebd0]'
-                          }`}
-                        >
-                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[#cfb888] bg-[#efe1be]/75">
-                            <ZombieThumb
-                              enemyId={id}
-                              size={38}
-                              animated
-                              staggerIndex={idx}
-                              popKey={active ? selectionPop : 0}
-                            />
+                  )
+                ) : filteredEnemies.length === 0 ? (
+                  <div className="col-span-full rounded-xl border border-dashed border-[#b99c67] bg-[#efe1be]/60 p-6 text-center text-xs font-semibold text-[#5b3f24]">
+                    No se encontraron zombis con ese filtro o búsqueda.
+                  </div>
+                ) : (
+                  filteredEnemies.map((id, idx) => {
+                    const def = ALL_ENEMIES_DB[id];
+                    const active = selectedEnemy === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedEnemy(id);
+                          setSelectionPop((n) => n + 1);
+                        }}
+                        className={`flex items-center gap-2 rounded-xl border-2 p-2 text-left shadow-xs cursor-pointer ${
+                          active
+                            ? 'border-violet-700 bg-[#eadcf7] ring-2 ring-violet-500/40'
+                            : 'border-[#cbb07b] bg-[#fbf3df]/90 hover:border-violet-600 hover:bg-[#f4ebd0]'
+                        }`}
+                      >
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[#cfb888] bg-[#efe1be]/75">
+                          <ZombieThumb
+                            enemyId={id}
+                            size={38}
+                            animated
+                            staggerIndex={idx}
+                            popKey={active ? selectionPop : 0}
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-extrabold text-[#231409]">{def.name}</div>
+                          <div className="text-[11px] font-bold text-rose-700 font-mono-nums">
+                            {def.hp + def.armorHp + (def.shieldHp ?? 0)} HP
                           </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-xs font-extrabold text-[#231409]">{def.name}</div>
-                            <div className="text-[11px] font-bold text-rose-700 font-mono-nums">
-                              {def.hp + def.armorHp + (def.shieldHp ?? 0)} HP
-                            </div>
-                            <div className="truncate text-[10px] font-medium text-[#64482c]">
-                              {def.worldId ? WORLDS_BY_ID[def.worldId]?.name : def.category}
-                            </div>
+                          <div className="truncate text-[10px] font-medium text-[#64482c]">
+                            {def.worldId ? WORLDS_BY_ID[def.worldId]?.name : def.category}
                           </div>
-                        </button>
-                      );
-                    })}
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
               </div>
 
               {/* Right Parchment Page: Framed Illuminated Vitrine & Colorful Stat Bars */}

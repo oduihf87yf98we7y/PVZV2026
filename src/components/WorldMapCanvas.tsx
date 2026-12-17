@@ -1125,6 +1125,9 @@ export function WorldMapCanvas({
     dragMoved: false,
     lastClientX: 0,
     lastClientY: 0,
+    downClientX: 0,
+    downClientY: 0,
+    pointerType: 'mouse' as string,
     dirty: true,
   });
 
@@ -1375,6 +1378,9 @@ export function WorldMapCanvas({
       cam.dragMoved = false;
       cam.lastClientX = e.clientX;
       cam.lastClientY = e.clientY;
+      cam.downClientX = e.clientX;
+      cam.downClientY = e.clientY;
+      cam.pointerType = e.pointerType || 'mouse';
     }
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -1402,9 +1408,19 @@ export function WorldMapCanvas({
     }
 
     if (!cam.dragging) return;
+    const slopThreshold = cam.pointerType === 'mouse' ? 8 : 14;
+    if (!cam.dragMoved) {
+      const totalMoved = Math.hypot(e.clientX - cam.downClientX, e.clientY - cam.downClientY);
+      if (totalMoved <= slopThreshold) {
+        return;
+      }
+      cam.dragMoved = true;
+      cam.lastClientX = e.clientX;
+      cam.lastClientY = e.clientY;
+      return;
+    }
     const dx = e.clientX - cam.lastClientX;
     const dy = e.clientY - cam.lastClientY;
-    if (Math.abs(dx) + Math.abs(dy) > 4) cam.dragMoved = true;
     cam.x -= dx / cam.zoom;
     cam.y -= dy / cam.zoom;
     cam.vx = (-dx / cam.zoom) * 14;
@@ -1421,12 +1437,16 @@ export function WorldMapCanvas({
     if (pointers.size < 2) {
       pinchDistRef.current = null;
     }
-    const wasClick = !cam.dragMoved && !hadPinch;
+    const tapRadius = cam.pointerType === 'mouse' ? 8 : 14;
+    const totalMoved = Math.hypot(e.clientX - cam.downClientX, e.clientY - cam.downClientY);
+    const wasClick = (!cam.dragMoved || totalMoved <= tapRadius) && !hadPinch;
     cam.dragging = pointers.size === 1;
     if (pointers.size === 1) {
       const [rem] = Array.from(pointers.values());
       cam.lastClientX = rem.x;
       cam.lastClientY = rem.y;
+    } else {
+      cam.dragMoved = false;
     }
 
     if (wasClick && canvasRef.current) {
@@ -1436,7 +1456,18 @@ export function WorldMapCanvas({
       const mapX = cam.x + vx / cam.zoom;
       const mapY = cam.y + vy / cam.zoom;
 
-      const hit = WORLDS_DB.find((w) => Math.hypot(w.mapX - mapX, w.mapY - mapY) <= 68);
+      const islandRadius = Math.max(88, 56 / cam.zoom);
+      let hit: WorldDef | null = null;
+      let bestDist = Infinity;
+      for (const w of WORLDS_DB) {
+        const d = Math.hypot(w.mapX - mapX, w.mapY - mapY);
+        const inBanner =
+          Math.abs(mapX - w.mapX) <= 104 && mapY >= w.mapY - 60 && mapY <= w.mapY + 94;
+        if ((d <= islandRadius || inBanner) && d < bestDist) {
+          bestDist = d;
+          hit = w;
+        }
+      }
       if (hit) {
         if (unlockedWorlds.includes(hit.id)) {
           setSelectedWorld(hit);
@@ -1451,6 +1482,7 @@ export function WorldMapCanvas({
     activePointersRef.current.delete(e.pointerId);
     if (activePointersRef.current.size < 2) pinchDistRef.current = null;
     cameraRef.current.dragging = false;
+    cameraRef.current.dragMoved = false;
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {

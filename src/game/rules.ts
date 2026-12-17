@@ -1,5 +1,4 @@
 import { soundEngine } from './audio';
-import { PLANTS_DB } from './plantsData';
 import {
   BoardHazard,
   CellState,
@@ -16,8 +15,16 @@ import {
   WeatherEvent,
   ZombieInstance,
 } from './types';
+import {
+  CustomWorkshopLevel,
+  getWorkshopPlant,
+  getWorkshopZombie,
+  isWorkshopPlantId,
+  isWorkshopZombieId,
+  resolveEnemyDef,
+  resolvePlantDef,
+} from './workshopData';
 import { WORLDS_BY_ID, WORLDS_DB, buildLevelConfig } from './worldsData';
-import { ALL_ENEMIES_DB } from './zombiesData';
 
 // ==========================================
 // 1.1 EXACT LOGICAL CANVAS & GRID GEOMETRY
@@ -47,6 +54,43 @@ export function pixelToGrid(px: number, py: number): { row: number; col: number 
   const row = Math.floor((py - GRID_ORIGIN_Y) / CELL_H);
   const col = Math.floor((px - GRID_ORIGIN_X) / CELL_W);
   if (row < 0 || row >= ROWS || col < 0 || col >= COLS) return null;
+  return { row, col };
+}
+
+export function getSimGridMetrics(sim?: { activeRows?: number }): {
+  rows: number;
+  originY: number;
+  cellH: number;
+} {
+  const rows = sim?.activeRows === 6 ? 6 : ROWS;
+  return {
+    rows,
+    originY: rows === 6 ? 120 : GRID_ORIGIN_Y,
+    cellH: rows === 6 ? 88 : CELL_H,
+  };
+}
+
+export function simGridToPixel(
+  sim: { activeRows?: number } | undefined,
+  row: number,
+  col: number,
+): { x: number; y: number } {
+  const { originY, cellH } = getSimGridMetrics(sim);
+  return {
+    x: GRID_ORIGIN_X + col * CELL_W + CELL_W / 2,
+    y: originY + row * cellH + cellH / 2,
+  };
+}
+
+export function simPixelToGrid(
+  sim: { activeRows?: number } | undefined,
+  px: number,
+  py: number,
+): { row: number; col: number } | null {
+  const { rows, originY, cellH } = getSimGridMetrics(sim);
+  const row = Math.floor((py - originY) / cellH);
+  const col = Math.floor((px - GRID_ORIGIN_X) / CELL_W);
+  if (row < 0 || row >= rows || col < 0 || col >= COLS) return null;
   return { row, col };
 }
 
@@ -119,9 +163,9 @@ export function normalizeSearchText(text: string): string {
     .trim();
 }
 
-export function createEmptyGrid(boardHazard: BoardHazard = 'none'): CellState[][] {
+export function createEmptyGrid(boardHazard: BoardHazard = 'none', rows = ROWS): CellState[][] {
   const grid: CellState[][] = [];
-  for (let r = 0; r < ROWS; r++) {
+  for (let r = 0; r < rows; r++) {
     const rowCells: CellState[] = [];
     for (let c = 0; c < COLS; c++) {
       rowCells.push({
@@ -146,19 +190,19 @@ export function createEmptyGrid(boardHazard: BoardHazard = 'none'): CellState[][
       [4, 6],
     ];
     for (const [r, c] of spots) {
-      grid[r][c].hazard = { kind: 'grave', hp: 400, maxHp: 400, timer: 0 };
+      if (grid[r]?.[c]) grid[r][c].hazard = { kind: 'grave', hp: 400, maxHp: 400, timer: 0 };
     }
   } else if (boardHazard === 'boost_tiles') {
-    grid[1][3].hasBoostTile = true;
-    grid[2][5].hasBoostTile = true;
-    grid[3][3].hasBoostTile = true;
+    if (grid[1]?.[3]) grid[1][3].hasBoostTile = true;
+    if (grid[2]?.[5]) grid[2][5].hasBoostTile = true;
+    if (grid[3]?.[3]) grid[3][3].hasBoostTile = true;
   } else if (boardHazard === 'mine_rails') {
-    for (let r = 0; r < ROWS; r++) {
+    for (let r = 0; r < rows; r++) {
       grid[r][2].hasMineCart = true;
     }
   } else if (boardHazard === 'crater_tiles') {
-    grid[1][5].hazard = { kind: 'crater', hp: 9999, maxHp: 9999, timer: 25 };
-    grid[3][6].hazard = { kind: 'crater', hp: 9999, maxHp: 9999, timer: 25 };
+    if (grid[1]?.[5]) grid[1][5].hazard = { kind: 'crater', hp: 9999, maxHp: 9999, timer: 25 };
+    if (grid[3]?.[6]) grid[3][6].hazard = { kind: 'crater', hp: 9999, maxHp: 9999, timer: 25 };
   }
 
   return grid;
@@ -171,9 +215,9 @@ function setMowerState(m: Lawnmower, next: Lawnmower['state']): void {
   m.used = next === 'used';
 }
 
-export function createInitialLawnmowers(): Lawnmower[] {
+export function createInitialLawnmowers(rows = ROWS): Lawnmower[] {
   const mowers: Lawnmower[] = [];
-  for (let r = 0; r < ROWS; r++) {
+  for (let r = 0; r < rows; r++) {
     mowers.push({ row: r, x: MOWER_X, state: 'idle', armed: true, active: false, used: false });
   }
   return mowers;
@@ -264,7 +308,7 @@ export function createGameSimulation(opts: CreateSimulationOptions): GameSimulat
     return {
       plantId,
       cooldownRemaining: 0,
-      cooldownTotal: PLANTS_DB[effId].recharge,
+      cooldownTotal: resolvePlantDef(effId).recharge,
     };
   });
 
@@ -402,6 +446,210 @@ export function createGameSimulation(opts: CreateSimulationOptions): GameSimulat
   return sim;
 }
 
+export function createWorkshopSimulation(
+  level: CustomWorkshopLevel,
+  selectedPlants: PlantId[],
+  opts?: { infiniteSun?: boolean; goldenShovel?: boolean },
+): GameSimulationState {
+  const rows = level.lanes === 6 ? 6 : 5;
+  const worldDef = WORLDS_BY_ID[level.worldId] || WORLDS_DB[0];
+  const grid = createEmptyGrid('none', rows);
+
+  for (let r = 0; r < rows; r++) {
+    const terrain = level.laneTerrains[r] ?? 'grass';
+    if (terrain === 'water') {
+      for (let c = 0; c < COLS; c++) {
+        grid[r][c].hasWater = true;
+      }
+    }
+  }
+
+  const lawnmowers: Lawnmower[] = [];
+  if (level.mowerMode === 'all') {
+    lawnmowers.push(...createInitialLawnmowers(rows));
+  } else if (level.mowerMode === 'custom') {
+    for (let r = 0; r < rows; r++) {
+      if (level.mowerLanes[r]) {
+        lawnmowers.push({ row: r, x: MOWER_X, state: 'idle', armed: true, active: false, used: false });
+      }
+    }
+  }
+
+  const deckSource =
+    level.seedMode === 'fixed_deck' && level.fixedDeck.length > 0
+      ? (level.fixedDeck as PlantId[])
+      : selectedPlants;
+
+  const isConveyor = level.seedMode === 'conveyor';
+  const expandedConveyorPool: PlantId[] = [];
+  if (isConveyor) {
+    for (const entry of level.conveyorPool) {
+      const w = Math.max(1, Math.min(10, Math.round(entry.weight || 1)));
+      for (let k = 0; k < w; k++) expandedConveyorPool.push(entry.id as PlantId);
+    }
+    if (expandedConveyorPool.length === 0) expandedConveyorPool.push('peashooter');
+  }
+
+  const seedSlots: SeedSlotState[] = isConveyor
+    ? []
+    : deckSource.map((plantId) => ({
+        plantId,
+        cooldownRemaining: 0,
+        cooldownTotal: resolvePlantDef(plantId).recharge,
+      }));
+
+  const spawnQueue: WaveSpawnEntry[] = [];
+  let cumTime = level.firstZombieRule ? 3.5 : 1.0;
+  for (const w of level.waves) {
+    cumTime += Math.max(0, Number(w.delayAfterPrevSec) || 0);
+    let localTime = cumTime;
+    let firstInWave = true;
+    for (const sp of w.spawns) {
+      const cnt = Math.max(1, Math.round(sp.count || 1));
+      const interval = Math.max(0.15, Number(sp.intervalSec) || 1.2);
+      for (let k = 0; k < cnt; k++) {
+        spawnQueue.push({
+          time: Number(localTime.toFixed(2)),
+          enemyId: sp.enemyId as EnemyId,
+          row: sp.row === 'random' ? undefined : Math.max(0, Math.min(rows - 1, Number(sp.row))),
+          isFlag: Boolean(w.isFlag && firstInWave),
+          ambushMidBoard: Boolean(w.ambushMidBoard),
+        });
+        firstInWave = false;
+        localTime += interval;
+      }
+    }
+    cumTime = localTime;
+  }
+  spawnQueue.sort((a, b) => a.time - b.time);
+
+  const skyTimer =
+    level.skySunMode === 'none' || isConveyor
+      ? 999999
+      : level.skySunMode === 'fast'
+      ? 4.5
+      : level.skySunMode === 'slow'
+      ? 16.0
+      : 8.5;
+
+  const sim: GameSimulationState = {
+    mode: 'campaign',
+    worldId: worldDef.id,
+    levelNum: 1,
+    timeOfDay: worldDef.timeOfDay,
+    weatherEvent:
+      level.conditions.fogOrSandstorm === 'sandstorm'
+        ? 'sandstorm'
+        : worldDef.weatherEvent === 'none'
+        ? 'none'
+        : worldDef.weatherEvent,
+    boardHazard: 'none',
+    activeWeather: level.conditions.fogOrSandstorm === 'sandstorm' ? 'sandstorm' : null,
+    weatherTimer: 999999,
+    activeWeatherDuration: level.conditions.fogOrSandstorm === 'sandstorm' ? 999999 : 0,
+    phase: 'playing',
+    battleTime: 0,
+    graceTimer: 12.0,
+    skySunTimer: skyTimer,
+    waveIndex: 0,
+    flagBannerTimer: 0,
+    flagBannerText: '',
+    sun: opts?.infiniteSun ? 9999 : level.startingSun,
+    infiniteSun: Boolean(opts?.infiniteSun),
+    plantFood: 1,
+    simulationSpeed: 1,
+    score: 0,
+    coinsEarned: 0,
+    tileTurnipsUsed: 0,
+    goldenShovel: Boolean(opts?.goldenShovel),
+    zombiesKilled: 0,
+    plantsLost: 0,
+    grid,
+    zombies: [],
+    projectiles: [],
+    suns: [],
+    coins: [],
+    particles: [],
+    brokenArmors: [],
+    muzzleFlashes: [],
+    tangerineSeeds: [],
+    tangerineShells: [],
+    infinutProjectors: [],
+    infinutShields: [],
+    lightningArcs: [],
+    fumeClouds: [],
+    guardianWasps: [],
+    lianaAnts: [],
+    rushingGuacs: [],
+    portals: {},
+    spawnQueue,
+    totalSpawns: spawnQueue.length,
+    firstZombieSpawned: !level.firstZombieRule,
+    firstZombieUid: null,
+    firstZombieDefeated: !level.firstZombieRule,
+    lawnmowers,
+    seedSlots,
+    floatingTexts: [],
+    globalHasteTimer: 0,
+    globalLightTimer: 0,
+    nextUid: 1,
+    lastSpawnRow: -1,
+    lastBoxerSpawnTime: -99,
+    lastGargSpawnTime: -99,
+    laneLastSpawnTime: Array(rows).fill(-99),
+    laneLastEliteTime: Array(rows).fill(-99),
+    cameraShakeTimer: 0,
+    cameraShakeIntensity: 0,
+    bossCoinsDropped: false,
+    pendingRebirths: [],
+    mirageWalls: [],
+    levelMode: isConveyor ? 'conveyor' : 'standard',
+    planningPhase: false,
+    isConveyor,
+    conveyorQueue: isConveyor ? [] : undefined,
+    conveyorTimer: isConveyor ? 0.8 : undefined,
+    conveyorPool: isConveyor ? expandedConveyorPool : undefined,
+    protectedPlantUids: [],
+    selectedCartCell: null,
+    pendingMetalSwap: null,
+    hasZomboss: false,
+    isFinalGameBattle: false,
+    activeRows: rows,
+    laneTerrains: level.laneTerrains.slice(0, rows),
+    workshopLevelId: level.id,
+    workshopLevelName: level.name,
+    firstZombieRuleDisabled: !level.firstZombieRule,
+    zombieSpeedMult: level.conditions.zombieSpeedMult,
+    maxPlantsLost: level.conditions.maxPlantsLost,
+    surviveSeconds: level.conditions.surviveSeconds,
+    workshopWeatherKind: level.conditions.fogOrSandstorm,
+    workshopSkyColor: level.customSkyColor,
+    workshopGrassTint: level.customGrassTint,
+    skySunRateMode: level.skySunMode,
+  };
+
+  for (const item of level.preplaced) {
+    if (item.row < 0 || item.row >= rows || item.col < 0 || item.col >= COLS) continue;
+    if (item.kind === 'grave') {
+      sim.grid[item.row][item.col].hazard = { kind: 'grave', hp: 400, maxHp: 400, timer: 0 };
+    } else if (item.kind === 'ice') {
+      sim.grid[item.row][item.col].hazard = { kind: 'frost_floor', hp: 999, maxHp: 999, timer: 999 };
+    } else if (item.kind === 'plant') {
+      const pid = (item.id || 'sunflower') as PlantId;
+      const def = resolvePlantDef(pid);
+      const inst = createPlantInstance(sim, pid, item.row, item.col);
+      if (def.isWaterPlatform) sim.grid[item.row][item.col].waterPlatform = inst;
+      else if (def.isOuter) sim.grid[item.row][item.col].outer = inst;
+      else sim.grid[item.row][item.col].inner = inst;
+    } else if (item.kind === 'zombie') {
+      const zPx = simGridToPixel(sim, item.row, item.col).x;
+      spawnZombie(sim, (item.id || 'basic') as EnemyId, item.row, zPx);
+    }
+  }
+
+  return sim;
+}
+
 export function startLastStandBattle(sim: GameSimulationState): boolean {
   if (!sim.planningPhase) return false;
   sim.planningPhase = false;
@@ -433,16 +681,16 @@ export function plantConveyorSeedAt(
     soundEngine.playPlant();
     return { ok: true, pendingSwap: { row, col } };
   }
-  const def = PLANTS_DB[plantId];
+  const def = resolvePlantDef(plantId);
   if (def.isTilePlant) {
     sim.grid[row][col].hasPowerTile = true;
     soundEngine.playPlant();
     return { ok: true };
   }
   const inst = createPlantInstance(sim, plantId, row, col);
-  if (def.isWaterPlatform || (plantId === 'imitater' && PLANTS_DB[inst.imitaterTargetId ?? 'peashooter'].isWaterPlatform)) {
+  if (def.isWaterPlatform || (plantId === 'imitater' && resolvePlantDef(inst.imitaterTargetId ?? 'peashooter').isWaterPlatform)) {
     sim.grid[row][col].waterPlatform = inst;
-  } else if (def.isOuter || (plantId === 'imitater' && PLANTS_DB[inst.imitaterTargetId ?? 'peashooter'].isOuter)) {
+  } else if (def.isOuter || (plantId === 'imitater' && resolvePlantDef(inst.imitaterTargetId ?? 'peashooter').isOuter)) {
     sim.grid[row][col].outer = inst;
   } else {
     sim.grid[row][col].inner = inst;
@@ -450,7 +698,7 @@ export function plantConveyorSeedAt(
   if (plantId === 'glacier_shroom') {
     applyGlacierFrostTiles(sim, inst);
   }
-  const px = gridToPixel(row, col);
+  const px = simGridToPixel(sim, row, col);
   spawnParticles(sim, px.x, px.y, '#86efac', 7, 65);
   soundEngine.playPlant();
   return { ok: true };
@@ -462,8 +710,9 @@ export function moveMineCartPlant(
   col: number,
   toRow: number,
 ): boolean {
+  const { rows } = getSimGridMetrics(sim);
   if (fromRow === toRow) return false;
-  if (fromRow < 0 || fromRow >= ROWS || toRow < 0 || toRow >= ROWS || col < 0 || col >= COLS) return false;
+  if (fromRow < 0 || fromRow >= rows || toRow < 0 || toRow >= rows || col < 0 || col >= COLS) return false;
   const fromCell = sim.grid[fromRow]?.[col];
   const toCell = sim.grid[toRow]?.[col];
   if (!fromCell || !toCell || !fromCell.hasMineCart || !toCell.hasMineCart) return false;
@@ -480,7 +729,7 @@ export function moveMineCartPlant(
     outerMoving.row = toRow;
     toCell.outer = outerMoving;
   }
-  const px = gridToPixel(toRow, col);
+  const px = simGridToPixel(sim, toRow, col);
   spawnParticles(sim, px.x, px.y, '#fbbf24', 6, 55);
   soundEngine.playPlant();
   return true;
@@ -491,7 +740,7 @@ export function getPlantCost(sim: GameSimulationState, plantId: PlantId): number
   if (effectiveId === 'tile_turnip') {
     return 250 * Math.pow(2, sim.tileTurnipsUsed);
   }
-  return PLANTS_DB[effectiveId].cost;
+  return resolvePlantDef(effectiveId).cost;
 }
 
 // ==========================================
@@ -619,8 +868,9 @@ export function getCellPlants(cell: CellState): PlantInstance[] {
 }
 
 export function getPenKaAt(sim: GameSimulationState, row: number, col: number): PlantInstance | null {
+  const { rows } = getSimGridMetrics(sim);
   if (col < 0 || col >= COLS) return null;
-  for (let r = Math.max(0, row - 1); r <= Math.min(ROWS - 1, row + 1); r++) {
+  for (let r = Math.max(0, row - 1); r <= Math.min(rows - 1, row + 1); r++) {
     const p = sim.grid[r]?.[col]?.inner;
     if (p && p.id === 'pen_ka') return p;
   }
@@ -628,7 +878,8 @@ export function getPenKaAt(sim: GameSimulationState, row: number, col: number): 
 }
 
 export function getPlantAt(sim: GameSimulationState, row: number, col: number): PlantInstance | null {
-  if (row < 0 || row >= ROWS || col < 0 || col >= COLS) return null;
+  const { rows } = getSimGridMetrics(sim);
+  if (row < 0 || row >= rows || col < 0 || col >= COLS) return null;
   const cell = sim.grid[row]?.[col];
   if (!cell) return null;
   return cell.outer ?? cell.inner ?? getPenKaAt(sim, row, col) ?? cell.waterPlatform ?? null;
@@ -640,12 +891,13 @@ export function canPlantAt(
   row: number,
   col: number,
 ): boolean {
-  if (row < 0 || row >= ROWS || col < 0 || col >= COLS) return false;
+  const { rows } = getSimGridMetrics(sim);
+  if (row < 0 || row >= rows || col < 0 || col >= COLS) return false;
   if (plantId === 'imitater') {
     const targetId = sim.imitaterTargetId ?? 'peashooter';
     if (targetId !== 'imitater') return canPlantAt(sim, targetId, row, col);
   }
-  const def = PLANTS_DB[plantId];
+  const def = resolvePlantDef(plantId);
   const cell = sim.grid[row]?.[col];
   if (!cell) return false;
 
@@ -698,7 +950,7 @@ export function canPlantAt(
 
   // PEN-KA occupies 3 vertical cells: row-1, row, row+1
   if (plantId === 'pen_ka') {
-    if (row < 1 || row > ROWS - 2) return false;
+    if (row < 1 || row > rows - 2) return false;
     for (let r = row - 1; r <= row + 1; r++) {
       const c2 = sim.grid[r]?.[col];
       if (!c2) return false;
@@ -722,8 +974,10 @@ export function createPlantInstance(
   row: number,
   col: number,
 ): PlantInstance {
-  const def = PLANTS_DB[plantId];
+  const def = resolvePlantDef(plantId);
+  const customWs = isWorkshopPlantId(plantId) ? getWorkshopPlant(plantId) : undefined;
   const isProducer =
+    Boolean(customWs && (customWs.economy.sunAmount > 0 || customWs.economy.coinInterval > 0)) ||
     plantId === 'sunflower' ||
     plantId === 'twin_sunflower' ||
     plantId === 'sunshroom' ||
@@ -848,8 +1102,8 @@ export function plantSeedAt(
   if (slot.cooldownRemaining > 0 && !sim.infiniteSun) return { ok: false, reason: 'cooldown' };
   const isImitater = slot.plantId === 'imitater';
   const effectiveId = isImitater ? (sim.imitaterTargetId ?? 'peashooter') : slot.plantId;
-  const def = PLANTS_DB[slot.plantId];
-  const effectiveDef = PLANTS_DB[effectiveId];
+  const def = resolvePlantDef(slot.plantId);
+  const effectiveDef = resolvePlantDef(effectiveId);
   const cost = getPlantCost(sim, slot.plantId);
   if (!sim.infiniteSun && sim.sun < cost) return { ok: false, reason: 'no_sun' };
   if (!canPlantAt(sim, slot.plantId, row, col)) return { ok: false, reason: 'occupied' };
@@ -862,7 +1116,7 @@ export function plantSeedAt(
 
   if (effectiveId === 'metal_lettuce') {
     sim.pendingMetalSwap = { row, col, costPaid: cost, slotIndex };
-    const px = gridToPixel(row, col);
+    const px = simGridToPixel(sim, row, col);
     spawnParticles(sim, px.x, px.y, '#cbd5e1', 10, 75);
     addFloatingText(sim, px.x, px.y - 20, 'Elige destino ↔', '#cbd5e1');
     soundEngine.playPlant();
@@ -872,7 +1126,7 @@ export function plantSeedAt(
   if (def.isTilePlant) {
     sim.grid[row][col].hasPowerTile = true;
     sim.tileTurnipsUsed += 1;
-    const px = gridToPixel(row, col);
+    const px = simGridToPixel(sim, row, col);
     spawnParticles(sim, px.x, px.y, '#c084fc', 12, 80);
     addFloatingText(sim, px.x, px.y - 16, '¡Baldosa de Poder!', '#e879f9');
     soundEngine.playPlant();
@@ -896,7 +1150,7 @@ export function plantSeedAt(
     applyGlacierFrostTiles(sim, inst);
   }
 
-  const px = gridToPixel(row, col);
+  const px = simGridToPixel(sim, row, col);
   spawnParticles(sim, px.x, px.y, isImitater ? '#e2e8f0' : '#86efac', 7, 65);
   soundEngine.playPlant();
   return { ok: true };
@@ -904,7 +1158,7 @@ export function plantSeedAt(
 
 export function computeShovelRefund(plant: PlantInstance, goldenShovel = false): number {
   const effectiveId = plant.id === 'imitater' ? (plant.imitaterTargetId ?? 'peashooter') : plant.id;
-  const cost = PLANTS_DB[effectiveId].cost;
+  const cost = resolvePlantDef(effectiveId).cost;
   if (goldenShovel) {
     const ratio = plant.hp >= plant.maxHp * 0.8 ? 0.75 : 0.4;
     return Math.round((cost * ratio) / 25) * 25;
@@ -915,7 +1169,8 @@ export function computeShovelRefund(plant: PlantInstance, goldenShovel = false):
 }
 
 export function shovelAt(sim: GameSimulationState, row: number, col: number): boolean {
-  if (row < 0 || row >= ROWS || col < 0 || col >= COLS) return false;
+  const { rows } = getSimGridMetrics(sim);
+  if (row < 0 || row >= rows || col < 0 || col >= COLS) return false;
   const cell = sim.grid[row][col];
   let removed: PlantInstance | null = null;
   let removedRow = row;
@@ -1044,8 +1299,10 @@ export function spawnZombie(
   x = GRID_ORIGIN_X + COLS * CELL_W + 25,
   dropsPlantFood = false,
 ): ZombieInstance {
-  const def = ALL_ENEMIES_DB[enemyId];
-  const clampedRow = Math.max(0, Math.min(ROWS - 1, row));
+  const { rows } = getSimGridMetrics(sim);
+  const def = resolveEnemyDef(enemyId);
+  const wsZombie = isWorkshopZombieId(enemyId) ? getWorkshopZombie(enemyId) : undefined;
+  const clampedRow = Math.max(0, Math.min(rows - 1, row));
   const isZombot = Boolean(def.isZomboss);
   const z: ZombieInstance = {
     uid: allocUid(sim),
@@ -1072,7 +1329,10 @@ export function spawnZombie(
     vaultingTimer: 0,
     vaultStartX: x,
     vaultTargetX: x,
-    underground: enemyId === 'surveyor_miner' || enemyId === 'drill_miner_zombie',
+    underground:
+      wsZombie?.mobility === 'underground' ||
+      enemyId === 'surveyor_miner' ||
+      enemyId === 'drill_miner_zombie',
     submerged: enemyId === 'abyssal_diver' || enemyId === 'garg_abyssal' || enemyId === 'beach_harpoon_diver',
     paragliding:
       enemyId === 'paraglider_zombie' ||
@@ -1096,12 +1356,14 @@ export function spawnZombie(
     smashCooldownTimer: 0,
     impThrowPauseTimer: 0,
     abilityTimer:
-      enemyId === 'dj_mixer' ||
-      enemyId === 'wizard_zombie' ||
-      enemyId === 'octo_zombie' ||
-      enemyId === 'neon_dj_speaker' ||
-      enemyId === 'neon_breakdancer_crew' ||
-      enemyId === 'circus_horn_clown'
+      wsZombie && (wsZombie.offense === 'ranged_shot' || wsZombie.support === 'summon_basics' || wsZombie.support === 'heal_allies')
+        ? 4.2
+        : enemyId === 'dj_mixer' ||
+          enemyId === 'wizard_zombie' ||
+          enemyId === 'octo_zombie' ||
+          enemyId === 'neon_dj_speaker' ||
+          enemyId === 'neon_breakdancer_crew' ||
+          enemyId === 'circus_horn_clown'
         ? 4.5
         : enemyId === 'seismic_sumo' || enemyId === 'market_lion_guardian'
         ? 4.0
@@ -1128,7 +1390,9 @@ export function spawnZombie(
     bubbleHp: 0,
     bubbleTimer: 0,
     jumpsLeft:
-      enemyId === 'urban_vaulter_zombie' || enemyId === 'parkour_urban_jumper'
+      wsZombie?.mobility === 'vault_first'
+        ? 1
+        : enemyId === 'urban_vaulter_zombie' || enemyId === 'parkour_urban_jumper'
         ? 2
         : enemyId === 'zero_g_zombie' ||
           enemyId === 'lantern_acrobat_zombie' ||
@@ -1157,6 +1421,7 @@ export function spawnZombie(
     isZomboss: isZombot,
     bossPhase: isZombot ? 1 : undefined,
     flyingHeight:
+      wsZombie?.mobility === 'flying' ||
       enemyId === 'future_scanner_drone_w' ||
       enemyId === 'sky_biplane_pilot' ||
       enemyId === 'sky_airship_gunner' ||
@@ -1164,6 +1429,9 @@ export function spawnZombie(
       enemyId === 'pu42_zero_g_drifter' ||
       enemyId === 'galactic_jetpack_trooper',
     isFrozenIceBlock: false,
+    customWorkshopId: wsZombie?.id,
+    customHitboxScale: wsZombie?.hitboxScale,
+    customCoinReward: wsZombie?.coinReward,
   };
   sim.zombies.push(z);
   if (enemyId === 'zombie_wasp') {
@@ -1210,12 +1478,13 @@ function isIceZombie(z: ZombieInstance): boolean {
 
 export function getZombieHitboxHalfWidth(z: ZombieInstance): number {
   const shrunkMult = z.shrunk ? 0.65 : 1.0;
-  if (z.isZomboss) return Math.round(72 * shrunkMult);
+  const hbMult = z.customHitboxScale ?? 1.0;
+  if (z.isZomboss) return Math.round(72 * shrunkMult * hbMult);
   if (z.isGargantuar || z.scale >= 1.35 || z.id === 'zomboni' || z.id === 'holiday_festive_sleigh') {
-    return Math.round(44 * shrunkMult);
+    return Math.round(44 * shrunkMult * hbMult);
   }
-  if (z.scale <= 0.78) return Math.round(20 * shrunkMult);
-  return Math.max(18, Math.round(28 * z.scale * shrunkMult));
+  if (z.scale <= 0.78) return Math.round(20 * shrunkMult * hbMult);
+  return Math.max(16, Math.round(28 * z.scale * shrunkMult * hbMult));
 }
 
 export function damageZombie(
@@ -1226,9 +1495,14 @@ export function damageZombie(
 ): number {
   if (z.isDead || amount <= 0) return 0;
 
+  const wsZombie = z.customWorkshopId ? getWorkshopZombie(z.customWorkshopId) : undefined;
+
   // Obsidian Knight: 100% immune to all fire damage
   if (opts.isFire && z.id === 'obsidian_knight') {
     return 0;
+  }
+  if (opts.isIce && wsZombie?.immunities.iceImmune) {
+    amount *= 0.25;
   }
 
   // Silk Merchant dodges 1 direct shot every 4s
@@ -1379,9 +1653,16 @@ export function damageZombie(
     }
   }
 
+  if (opts.isFire && wsZombie && wsZombie.immunities.fireResistPct > 0) {
+    dmg *= Math.max(0.1, 1 - wsZombie.immunities.fireResistPct / 100);
+  }
+  if (opts.isDirectSimple && wsZombie?.immunities.frontalShield && !opts.ignoreShield && z.shieldHp > 0) {
+    dmg *= 0.8;
+  }
+
   z.hitFlashTimer = 0.12;
   const beforeHpTotal = z.hp + z.armorHp + z.shieldHp;
-  const zyPos = gridToPixel(z.row, 0).y;
+  const zyPos = simGridToPixel(sim, z.row, 0).y;
 
   // Apply shield -> armor -> hp
   let rem = dmg;
@@ -1457,16 +1738,6 @@ export function damageZombie(
   }
 
   const dealt = Math.max(0, beforeHpTotal - Math.max(0, z.hp + z.armorHp + z.shieldHp));
-  if (dealt >= 15 && sim.floatingTexts.length < 24 && z.stealthRevealed) {
-    addFloatingText(
-      sim,
-      z.x + (Math.random() - 0.5) * 14,
-      zyPos - 36 * z.scale,
-      `-${Math.round(dealt)}`,
-      dealt >= 120 ? '#fbbf24' : '#fca5a5',
-      0.55,
-    );
-  }
 
   // Illusionist Zombie & Carnival Hat Illusionist create 2 1-HP illusions in adjacent rows on first hit
   if (
@@ -1511,9 +1782,15 @@ export function damageZombie(
     spawnParticles(sim, z.x, zyPos - 30, '#f472b6', 8, 70);
   }
 
-  // Fairy Mischief Imp shifts lane on hit
-  if (z.id === 'fairy_mischief_imp' && dealt > 0 && z.hp > 0 && z.silencedTimer <= 0) {
-    z.row = z.row === 0 ? 1 : z.row === ROWS - 1 ? ROWS - 2 : z.row + (Math.random() < 0.5 ? -1 : 1);
+  // Fairy Mischief Imp / Workshop lane_switch_on_hit shifts lane on hit
+  if (
+    (z.id === 'fairy_mischief_imp' || wsZombie?.mobility === 'lane_switch_on_hit') &&
+    dealt > 0 &&
+    z.hp > 0 &&
+    z.silencedTimer <= 0
+  ) {
+    const { rows } = getSimGridMetrics(sim);
+    z.row = z.row === 0 ? 1 : z.row === rows - 1 ? rows - 2 : z.row + (Math.random() < 0.5 ? -1 : 1);
   }
 
   // Quantum Clone splits into neighbor row when dropping below 50% HP
@@ -1717,8 +1994,31 @@ function handleZombieZeroHp(sim: GameSimulationState, z: ZombieInstance): void {
   sim.zombiesKilled += 1;
   sim.score += z.isZomboss ? 1500 : z.isGargantuar ? 500 : 100;
 
-  const zy = gridToPixel(z.row, 0).y;
+  const zy = simGridToPixel(sim, z.row, 0).y;
   spawnParticles(sim, z.x, zy, '#a3e635', 8, 80);
+
+  if (z.customWorkshopId) {
+    const wsZ = getWorkshopZombie(z.customWorkshopId);
+    if (wsZ?.support === 'split_or_bomb_on_death' && !z.releasedSubUnits) {
+      z.releasedSubUnits = true;
+      sim.fumeClouds.push({ kind: 'explosion', x: z.x, y: zy, radius: 115, life: 0.4, maxLife: 0.4 });
+      soundEngine.playExplosion();
+      const { rows } = getSimGridMetrics(sim);
+      for (let rr = Math.max(0, z.row - 1); rr <= Math.min(rows - 1, z.row + 1); rr++) {
+        for (let cc = 0; cc < COLS; cc++) {
+          if (Math.abs(simGridToPixel(sim, rr, cc).x - z.x) <= 1.2 * CELL_W) {
+            damagePlant(sim, rr, cc, 160);
+          }
+        }
+      }
+    }
+    if (wsZ && wsZ.coinReward > 0) {
+      spawnCoinOrb(sim, z.x, zy, wsZ.coinReward >= 25 ? 'gold' : 'silver');
+      if (sim.coins.length > 0) {
+        sim.coins[sim.coins.length - 1].amount = wsZ.coinReward;
+      }
+    }
+  }
 
   if (z.sunSuperInfected) {
     for (let k = 0; k < 3; k++) {
@@ -1755,10 +2055,11 @@ function handleZombieZeroHp(sim: GameSimulationState, z: ZombieInstance): void {
       spawnCoinOrb(sim, z.x + (k - 1.5) * 16, zy, 'gold');
     }
   } else if (
-    z.isGargantuar ||
-    z.id === 'boxer_zombie' ||
-    z.id === 'cyber_titan_zombie' ||
-    z.id === 'scrap_gargantuar'
+    !z.customWorkshopId &&
+    (z.isGargantuar ||
+      z.id === 'boxer_zombie' ||
+      z.id === 'cyber_titan_zombie' ||
+      z.id === 'scrap_gargantuar')
   ) {
     if (Math.random() < 0.5) {
       spawnCoinOrb(sim, z.x, zy, 'gold');
@@ -1767,6 +2068,7 @@ function handleZombieZeroHp(sim: GameSimulationState, z: ZombieInstance): void {
       }
     }
   } else if (
+    !z.customWorkshopId &&
     !z.isIllusion &&
     z.id !== 'zombie_chicken' &&
     z.id !== 'zombie_wasp' &&
@@ -2115,12 +2417,30 @@ export function damagePlant(
     }
   }
 
-  // Bulwark Baobab 1 cell in front reduces damage to plant behind by 25% (unless ignored by Boxer 3rd-hit uppercut)
+  // Bulwark Baobab or Workshop neighbor damage reduction aura reduces damage
   let dmg = amount;
   if (!options.ignorePassiveMitigation && col + 1 < COLS) {
     const front = sim.grid[row][col + 1].inner;
     if (front && front.id === 'bulwark_baobab') {
       dmg *= 0.75;
+    }
+  }
+  if (!options.ignorePassiveMitigation) {
+    const { rows } = getSimGridMetrics(sim);
+    let maxWsReduc = 0;
+    for (let rr = Math.max(0, row - 1); rr <= Math.min(rows - 1, row + 1); rr++) {
+      for (let cc = Math.max(0, col - 1); cc <= Math.min(COLS - 1, col + 1); cc++) {
+        const nb = sim.grid[rr]?.[cc]?.inner;
+        if (nb && isWorkshopPlantId(nb.id)) {
+          const wsNb = getWorkshopPlant(nb.id);
+          if (wsNb && wsNb.economy.neighborDmgReductionPct > maxWsReduc) {
+            maxWsReduc = wsNb.economy.neighborDmgReductionPct;
+          }
+        }
+      }
+    }
+    if (maxWsReduc > 0) {
+      dmg *= Math.max(0.25, 1 - maxWsReduc / 100);
     }
   }
 
@@ -2275,10 +2595,24 @@ export function damagePlant(
 }
 
 function onPlantDestroyed(sim: GameSimulationState, p: PlantInstance): void {
-  const px = gridToPixel(p.row, p.col);
+  const px = simGridToPixel(sim, p.row, p.col);
   if (p.isProtectedSeed && sim.levelMode === 'save_our_seeds' && sim.mode === 'campaign') {
     sim.phase = 'gameover';
     soundEngine.playDefeat();
+    return;
+  }
+  if (isWorkshopPlantId(p.id)) {
+    const ws = getWorkshopPlant(p.id);
+    if (ws && ws.economy.deathExplodeDamage > 0) {
+      const rad = ws.economy.deathExplodeRadius || 120;
+      for (const z of sim.zombies) {
+        if (!z.isDead && Math.hypot(z.x - px.x, simGridToPixel(sim, z.row, 0).y - px.y) <= rad) {
+          damageZombie(sim, z, ws.economy.deathExplodeDamage, { isFire: true, ignoreShield: true });
+        }
+      }
+      sim.fumeClouds.push({ kind: 'explosion', x: px.x, y: px.y, radius: rad, life: 0.45, maxLife: 0.45 });
+      soundEngine.playExplosion();
+    }
     return;
   }
   if (p.id === 'glacier_shroom') {
@@ -2314,7 +2648,8 @@ function onPlantDestroyed(sim: GameSimulationState, p: PlantInstance): void {
   } else if (p.id === 'tangerine') {
     // 3 germination seeds landing on valid free cells with 5.0s timer
     const freeCells: Array<{ r: number; c: number }> = [];
-    for (let r = 0; r < ROWS; r++) {
+    const { rows } = getSimGridMetrics(sim);
+    for (let r = 0; r < rows; r++) {
       for (let c = 0; c < COLS; c++) {
         if (canPlantAt(sim, 'tangerine', r, c)) {
           freeCells.push({ r, c });
@@ -2618,7 +2953,7 @@ export function executeMetalLettuceSwap(
   ) {
     return false;
   }
-  if (hz?.kind === 'frost_floor' && !PLANTS_DB[srcPlant.id].floating) {
+  if (hz?.kind === 'frost_floor' && !resolvePlantDef(srcPlant.id).floating) {
     return false;
   }
   if (getPenKaAt(sim, targetRow, targetCol) !== null) {
@@ -2628,7 +2963,7 @@ export function executeMetalLettuceSwap(
   const canSitOnCell = (plant: PlantInstance, cell: CellState): boolean => {
     if (!cell.hasWater) return true;
     return Boolean(
-      PLANTS_DB[plant.id].isAmphibious ||
+      resolvePlantDef(plant.id).isAmphibious ||
         cell.waterPlatform ||
         cell.hazard?.kind === 'bridge',
     );
@@ -2829,12 +3164,13 @@ export function triggerPlantFood(
   p.blindTimer = 0;
   soundEngine.playPlantFood();
 
-  const px = gridToPixel(p.row, p.col);
+  const { rows } = getSimGridMetrics(sim);
+  const px = simGridToPixel(sim, p.row, p.col);
   addFloatingText(sim, px.x, px.y - 25, opts.skipCost ? '¡CADENA!' : '¡NUTRIENTE!', '#4ade80', 1.3);
 
   // Tile Turnip Power Tile & Alpha/Beta/Gamma Power Tile symbol chaining!
   if (!opts.skipTileChain && (cell.hasPowerTile || cell.powerTileSymbol)) {
-    for (let rr = 0; rr < ROWS; rr++) {
+    for (let rr = 0; rr < rows; rr++) {
       for (let cc = 0; cc < COLS; cc++) {
         if (rr === row && cc === col) continue;
         const lc = sim.grid[rr][cc];
@@ -2849,7 +3185,7 @@ export function triggerPlantFood(
 
   if (p.id === 'imitater') {
     const targetId = p.imitaterTargetId ?? sim.imitaterTargetId ?? 'peashooter';
-    const targetDef = PLANTS_DB[targetId];
+    const targetDef = resolvePlantDef(targetId);
     if (targetDef.isTilePlant) {
       cell.hasPowerTile = true;
       cell.inner = null;
@@ -2862,6 +3198,49 @@ export function triggerPlantFood(
     else cell.inner = morphed;
     spawnParticles(sim, px.x, px.y, '#f8fafc', 18, 120);
     return triggerPlantFood(sim, row, col, { skipCost: true, skipTileChain: true });
+  }
+
+  if (isWorkshopPlantId(p.id)) {
+    const ws = getWorkshopPlant(p.id);
+    if (ws) {
+      if (ws.plantFoodEffect === 'giant_burst') {
+        const projKind = ws.projectileKind === 'melon' ? 'melon' : ws.projectileKind === 'star' ? 'star' : ws.projectileKind === 'laser' ? 'laser' : ws.projectileKind === 'fire_pea' ? 'fire_pea' : ws.projectileKind === 'snow_pea' ? 'snow_pea' : 'pea';
+        const perDmg = Math.max(40, ws.damage * 1.4);
+        for (let k = 0; k < 24; k++) {
+          const vy = (k % 3 - 1) * 45;
+          sim.projectiles.push(
+            makeProj(sim, projKind as Projectile['kind'], row, px.x + 18 + (k % 6) * 14, px.y - 8, 520, vy, perDmg, {
+              isFire: ws.projectileKind === 'fire_pea',
+              isIce: ws.projectileKind === 'snow_pea',
+              piercing: ws.onHitEffects.pierceCount > 0 || ws.projectileKind === 'laser',
+              pierceLeft: Math.max(1, ws.onHitEffects.pierceCount + 1),
+              appliesSlow: ws.onHitEffects.slowPct > 0 ? ws.onHitEffects.slowPct / 100 : undefined,
+              chainElectric: ws.onHitEffects.chainElectric,
+            }),
+          );
+        }
+      } else if (ws.plantFoodEffect === 'lane_screen_blast') {
+        sim.fumeClouds.push({ kind: 'laser_beam', x: px.x, y: px.y, radius: CANVAS_W - px.x, height: 32, life: 0.55, maxLife: 0.55 });
+        for (const z of sim.zombies) {
+          if (!z.isDead && z.row === row && z.x >= px.x - 40) {
+            damageZombie(sim, z, Math.max(850, ws.damage * 12), { ignoreShield: true });
+          }
+        }
+        soundEngine.playExplosion();
+      } else if (ws.plantFoodEffect === 'invincible_shield') {
+        p.maxHp = Math.max(p.maxHp, ws.hp * 2);
+        p.hp = p.maxHp;
+        p.shadowShieldHp = (p.shadowShieldHp ?? 0) + 2500;
+        spawnParticles(sim, px.x, px.y, '#38bdf8', 16, 110);
+      } else if (ws.plantFoodEffect === 'sun_rain') {
+        if (!sim.infiniteSun) sim.sun += 200;
+        addFloatingText(sim, px.x, px.y - 38, '+200 ☀', '#fde047');
+        for (let k = 0; k < 4; k++) {
+          sim.suns.push(allocSunOrb(sim, GRID_ORIGIN_X + 160 + k * 210, 40, 220 + (k % 2) * 140, 50, true, 10));
+        }
+      }
+      return true;
+    }
   }
 
   switch (p.id) {
@@ -3243,11 +3622,11 @@ export function triggerPlantFood(
     case 'moonflower': {
       p.shadowShieldHp = 1200;
       let adjShadow = 0;
-      for (let rr = Math.max(0, row - 1); rr <= Math.min(ROWS - 1, row + 1); rr++) {
+      for (let rr = Math.max(0, row - 1); rr <= Math.min(rows - 1, row + 1); rr++) {
         for (let cc = Math.max(0, col - 1); cc <= Math.min(COLS - 1, col + 1); cc++) {
           if (rr === row && cc === col) continue;
           const nb = sim.grid[rr][cc].inner;
-          if (nb && (nb.id === 'moonflower' || nb.id === 'shadow_peashooter' || nb.id === 'shadow_rose' || PLANTS_DB[nb.id].isMushroom)) {
+          if (nb && (nb.id === 'moonflower' || nb.id === 'shadow_peashooter' || nb.id === 'shadow_rose' || resolvePlantDef(nb.id).isMushroom)) {
             adjShadow++;
           }
         }
@@ -4186,8 +4565,8 @@ export function triggerPlantFood(
     }
     case 'spiky_pinecone': {
       for (const dr of [-1, 0, 1]) {
-        const tr = Math.max(0, Math.min(ROWS - 1, row + dr));
-        const laneY = gridToPixel(tr, col).y;
+        const tr = Math.max(0, Math.min(rows - 1, row + dr));
+        const laneY = simGridToPixel(sim, tr, col).y;
         for (const z of sim.zombies) {
           if (!z.isDead && z.row === tr && z.x >= px.x - 20) {
             damageZombie(sim, z, 280, { ignoreShield: true });
@@ -4269,7 +4648,7 @@ export function triggerPlantFood(
     case 'goo_dragon_mouth': {
       for (let dr = -1; dr <= 1; dr++) {
         const tr = row + dr;
-        if (tr < 0 || tr >= ROWS) continue;
+        if (tr < 0 || tr >= rows) continue;
         for (let dc = 1; dc <= 3; dc++) {
           const tc = Math.min(COLS - 1, col + dc);
           if (!sim.grid[tr][tc].hazard) {
@@ -4354,7 +4733,7 @@ function stripMetalFromZombie(sim: GameSimulationState, z: ZombieInstance): bool
     did = true;
   }
   if (did) {
-    const zy = gridToPixel(z.row, 0).y;
+    const zy = simGridToPixel(sim, z.row, 0).y;
     sim.brokenArmors.push({
       x: z.x,
       y: zy - 44,
@@ -4370,8 +4749,9 @@ function stripMetalFromZombie(sim: GameSimulationState, z: ZombieInstance): bool
 }
 
 function findRandomFreeCell(sim: GameSimulationState, plantId: PlantId): { row: number; col: number } | null {
+  const { rows } = getSimGridMetrics(sim);
   const free: Array<{ row: number; col: number }> = [];
-  for (let r = 0; r < ROWS; r++) {
+  for (let r = 0; r < rows; r++) {
     for (let c = 0; c < COLS; c++) {
       if (canPlantAt(sim, plantId, r, c)) free.push({ row: r, col: c });
     }
@@ -4457,12 +4837,12 @@ function triggerLightningChain(
     .sort((a, b) => a.x - b.x);
   if (candidates.length === 0) return;
 
-  const points: Array<{ x: number; y: number }> = [{ x: sourceX, y: gridToPixel(sourceRow, 0).y - 12 }];
+  const points: Array<{ x: number; y: number }> = [{ x: sourceX, y: simGridToPixel(sim, sourceRow, 0).y - 12 }];
   const picked = candidates.slice(0, maxJumps);
   for (const z of picked) {
     const mult = z.id === 'zombie_chicken' || z.id === 'zombie_wasp' ? 3 : 1;
     damageZombie(sim, z, baseDamage * mult, { isElectric: true });
-    points.push({ x: z.x, y: gridToPixel(z.row, 0).y - 18 });
+    points.push({ x: z.x, y: simGridToPixel(sim, z.row, 0).y - 18 });
   }
   sim.lightningArcs.push({ points, color: '#7dd3fc', life: 0.25, maxLife: 0.25 });
   soundEngine.playZap();
@@ -4501,7 +4881,7 @@ export function compactInPlace<T>(arr: T[], keep: (item: T) => boolean): void {
   arr.length = writeIdx;
 }
 
-const ROW_BUCKETS: ZombieInstance[][] = Array.from({ length: ROWS }, () => []);
+const ROW_BUCKETS: ZombieInstance[][] = Array.from({ length: 6 }, () => []);
 
 // ==========================================
 // MAIN SIMULATION STEP
@@ -4511,6 +4891,8 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
   const clampedDt = Math.min(rawDt, 0.05);
   const dt = clampedDt * sim.simulationSpeed;
   if (dt <= 0) return;
+
+  const { rows, originY, cellH } = getSimGridMetrics(sim);
 
   // Last Stand preparation phase freezes combat & wave clock until player starts
   if (sim.planningPhase) {
@@ -4577,22 +4959,34 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
     }
   }
 
-  // Sky Sun (day 9.5s, twilight 16s, night 0, disabled in Last Stand & Conveyor)
-  if (sim.timeOfDay !== 'night' && sim.levelMode !== 'last_stand' && !sim.isConveyor) {
+  // Sky Sun (day 9.5s, twilight 16s, night 0, disabled in Last Stand & Conveyor or Workshop 'none')
+  const allowSkySun =
+    sim.skySunRateMode !== 'none' &&
+    (sim.skySunRateMode === 'fast' ||
+      sim.skySunRateMode === 'slow' ||
+      (sim.timeOfDay !== 'night' && sim.levelMode !== 'last_stand' && !sim.isConveyor));
+  if (allowSkySun && !sim.isConveyor) {
     sim.skySunTimer -= dt;
     if (sim.skySunTimer <= 0) {
-      sim.skySunTimer = sim.timeOfDay === 'day' ? 9.5 : 16.0;
+      sim.skySunTimer =
+        sim.skySunRateMode === 'fast'
+          ? 5.0
+          : sim.skySunRateMode === 'slow'
+          ? 16.0
+          : sim.timeOfDay === 'day'
+          ? 9.5
+          : 16.0;
       const colX = GRID_ORIGIN_X + 60 + Math.random() * (COLS * CELL_W - 120);
-      const targetY = GRID_ORIGIN_Y + 60 + Math.random() * (ROWS * CELL_H - 120);
+      const targetY = originY + 50 + Math.random() * Math.max(80, rows * cellH - 100);
       sim.suns.push(allocSunOrb(sim, colX, 35, targetY, 50, true, 10));
     }
   }
 
   // Seed slot cooldowns (Chrono Sage accelerates cooldowns -30%)
   let hasChronoSage = false;
-  for (let rr = 0; rr < ROWS && !hasChronoSage; rr++) {
+  for (let rr = 0; rr < rows && !hasChronoSage; rr++) {
     for (let cc = 0; cc < COLS; cc++) {
-      if (sim.grid[rr][cc].inner?.id === 'chrono_sage') {
+      if (sim.grid[rr]?.[cc]?.inner?.id === 'chrono_sage') {
         hasChronoSage = true;
         break;
       }
@@ -4606,8 +5000,7 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
   }
 
   // Universal First-Zombie Death Gate:
-  // On ALL 38 worlds & levels, the 1st zombie spawns alone and NO other zombie spawns until it dies (plant or lawnmower).
-  if (sim.mode === 'campaign' && sim.firstZombieSpawned && !sim.firstZombieDefeated) {
+  if (sim.mode === 'campaign' && !sim.firstZombieRuleDisabled && sim.firstZombieSpawned && !sim.firstZombieDefeated) {
     const firstZ = sim.zombies.find((z) => z.uid === sim.firstZombieUid);
     if (!firstZ || firstZ.isDead || firstZ.hypnotized) {
       sim.firstZombieDefeated = true;
@@ -4626,10 +5019,10 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
   }
 
   // Wave Spawner (campaign) with Runtime Anti-Spam WaveDirector Guard
-  const allowWaveSpawner = !sim.firstZombieSpawned || Boolean(sim.firstZombieDefeated);
+  const allowWaveSpawner = sim.firstZombieRuleDisabled || !sim.firstZombieSpawned || Boolean(sim.firstZombieDefeated);
   while (allowWaveSpawner && sim.spawnQueue.length > 0 && sim.spawnQueue[0].time <= sim.battleTime) {
     const entry: WaveSpawnEntry = sim.spawnQueue[0];
-    const def = ALL_ENEMIES_DB[entry.enemyId];
+    const def = resolveEnemyDef(entry.enemyId);
     const isBoxer = entry.enemyId === 'boxer_zombie';
     const isTitan = Boolean(def?.isGargantuar || entry.enemyId === 'cyber_titan_zombie');
     const isElite = (def?.threatCost ?? 1) >= 7;
@@ -4655,13 +5048,13 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
     sim.spawnQueue.shift();
 
     // Pick balanced lane respecting cooldowns & avoiding active elite stacking
-    let row = entry.row ?? Math.floor(Math.random() * ROWS);
+    let row = entry.row !== undefined ? Math.max(0, Math.min(rows - 1, entry.row)) : Math.floor(Math.random() * rows);
     if (isEntryZomboss) {
-      row = 2;
-    } else {
+      row = Math.floor(rows / 2);
+    } else if (entry.row === undefined) {
       let bestRow = row;
       let bestScore = Infinity;
-      for (let r = 0; r < ROWS; r++) {
+      for (let r = 0; r < rows; r++) {
         const aliveInRow = sim.zombies.filter((z) => !z.isDead && z.row === r).length;
         const boxerInRow = isBoxer && sim.zombies.some((z) => !z.isDead && z.row === r && z.id === 'boxer_zombie');
         const titanInRow = isTitan && sim.zombies.some((z) => !z.isDead && z.row === r && z.isGargantuar);
@@ -4690,8 +5083,14 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
       sim.flagBannerTimer = 3.0;
       sim.flagBannerText = '¡SE ACERCA UNA GRAN OLEADA DE ZOMBIS!';
     }
-    const spawned = spawnZombie(sim, entry.enemyId, row, CANVAS_W - 15, Boolean(entry.dropsPlantFood));
-    if (sim.mode === 'campaign' && !sim.firstZombieSpawned) {
+    const spawnX = entry.ambushMidBoard
+      ? simGridToPixel(sim, row, 4 + Math.floor(Math.random() * 2)).x
+      : CANVAS_W - 15;
+    const spawned = spawnZombie(sim, entry.enemyId, row, spawnX, Boolean(entry.dropsPlantFood));
+    if (entry.ambushMidBoard) {
+      spawnParticles(sim, spawnX, simGridToPixel(sim, row, 4).y, '#a855f7', 12, 95);
+    }
+    if (sim.mode === 'campaign' && !sim.firstZombieRuleDisabled && !sim.firstZombieSpawned) {
       sim.firstZombieSpawned = true;
       sim.firstZombieUid = spawned.uid;
       sim.firstZombieDefeated = false;
@@ -4814,11 +5213,11 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
     const cl = sim.fumeClouds[i];
     cl.life -= dt;
     if (cl.kind === 'spore_toxic' && cl.damagePerSec) {
-      for (let r = 0; r < ROWS; r++) {
+      for (let r = 0; r < rows; r++) {
         for (let c = 0; c < COLS; c++) {
           const p = sim.grid[r][c].inner;
           if (p) {
-            const px = gridToPixel(r, c);
+            const px = simGridToPixel(sim, r, c);
             if (Math.hypot(px.x - cl.x, px.y - cl.y) <= cl.radius) {
               damagePlant(sim, r, c, cl.damagePerSec * dt);
             }
@@ -4827,7 +5226,7 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
       }
     } else if (cl.kind === 'ink') {
       for (const z of sim.zombies) {
-        if (!z.isDead && Math.hypot(z.x - cl.x, gridToPixel(z.row, 0).y - cl.y) <= cl.radius) {
+        if (!z.isDead && Math.hypot(z.x - cl.x, simGridToPixel(sim, z.row, 0).y - cl.y) <= cl.radius) {
           z.stealthRevealed = true;
           if (z.ccImmunityTimer <= 0) {
             z.slowAmount = Math.max(z.slowAmount, 0.35);
@@ -4840,12 +5239,12 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
   }
 
   // Step Cell Hazards (acid/dew/ice_trail/frost_floor/ember_patch/coral_spikes/obstacles)
-  for (let r = 0; r < ROWS; r++) {
+  for (let r = 0; r < rows; r++) {
     for (let c = 0; c < COLS; c++) {
       const hz = sim.grid[r][c].hazard;
       if (!hz) continue;
       if (hz.kind === 'ember_patch' || hz.kind === 'coral_spikes') {
-        const px = gridToPixel(r, c);
+        const px = simGridToPixel(sim, r, c);
         const dps = hz.kind === 'ember_patch' ? 20 : 25;
         for (const z of sim.zombies) {
           if (!z.isDead && z.row === r && Math.abs(z.x - px.x) <= 46) {
@@ -4853,7 +5252,7 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
           }
         }
       } else if (hz.kind === 'frost_floor') {
-        const px = gridToPixel(r, c);
+        const px = simGridToPixel(sim, r, c);
         for (const z of sim.zombies) {
           if (!z.isDead && z.row === r && z.ccImmunityTimer <= 0 && z.id !== 'zomboni' && z.id !== 'garg_frost' && Math.abs(z.x - px.x) <= 52) {
             z.slowAmount = Math.max(z.slowAmount, 0.5);
@@ -4861,7 +5260,7 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
           }
         }
       } else if (hz.kind === 'ice_trail') {
-        const px = gridToPixel(r, c);
+        const px = simGridToPixel(sim, r, c);
         for (const z of sim.zombies) {
           if (!z.isDead && z.row === r && Math.abs(z.x - px.x) <= 52) {
             z.slowAmount = Math.min(z.slowAmount, -0.35);
@@ -4869,7 +5268,7 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
           }
         }
       } else if (hz.kind === 'sap_puddle') {
-        const px = gridToPixel(r, c);
+        const px = simGridToPixel(sim, r, c);
         for (const z of sim.zombies) {
           if (!z.isDead && !z.hypnotized && z.row === r && z.ccImmunityTimer <= 0 && Math.abs(z.x - px.x) <= 52) {
             z.sapTimer = Math.max(z.sapTimer ?? 0, 0.45);
@@ -4877,7 +5276,7 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
           }
         }
       } else if (hz.kind === 'bramble_thorns') {
-        const px = gridToPixel(r, c);
+        const px = simGridToPixel(sim, r, c);
         for (const z of sim.zombies) {
           if (!z.isDead && !z.hypnotized && !z.flyingHeight && z.row === r && Math.abs(z.x - px.x) <= 52) {
             damageZombie(sim, z, 20 * dt);
@@ -4888,7 +5287,7 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
           }
         }
       } else if (hz.kind === 'acid_pool') {
-        const px = gridToPixel(r, c);
+        const px = simGridToPixel(sim, r, c);
         for (const z of sim.zombies) {
           if (!z.isDead && !z.hypnotized && !z.flyingHeight && z.row === r && Math.abs(z.x - px.x) <= 52) {
             if (z.shieldHp > 0) z.shieldHp = Math.max(0, z.shieldHp - 180 * dt);
@@ -4908,7 +5307,7 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
               tree.maxHp = 2400;
               tree.attackTimer = 20.0;
               sim.grid[r][c].inner = tree;
-              const px = gridToPixel(r, c);
+              const px = simGridToPixel(sim, r, c);
               spawnParticles(sim, px.x, px.y, '#4ade80', 12, 85);
               addFloatingText(sim, px.x, px.y - 24, '¡Árbol Aguacate!', '#4ade80');
             }
@@ -4916,7 +5315,7 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
             sim.grid[r][c].hazard = null;
             if (!sim.grid[r][c].inner) {
               sim.grid[r][c].inner = createPlantInstance(sim, 'phoenix_flower', r, c);
-              const px = gridToPixel(r, c);
+              const px = simGridToPixel(sim, r, c);
               spawnParticles(sim, px.x, px.y, '#fb923c', 16, 110);
               addFloatingText(sim, px.x, px.y - 26, '¡Fénix Renacida!', '#fb923c');
             }
@@ -4941,7 +5340,7 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
       ) {
         if (hz.hp <= 0) {
           if (hz.kind === 'coral_obstacle' || hz.kind === 'crystal_obstacle') {
-            const px = gridToPixel(r, c);
+            const px = simGridToPixel(sim, r, c);
             spawnCoinOrb(sim, px.x, px.y, 'silver');
             if (!sim.infiniteSun) {
               sim.suns.push({
@@ -5093,19 +5492,34 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
   }
   compactInPlace(sim.floatingTexts, (ft) => ft.life > 0);
 
-  // Victory condition (campaign only)
+  // Workshop defeat condition: Max Plants Lost exceeded
   if (
     sim.mode === 'campaign' &&
-    sim.spawnQueue.length === 0 &&
-    sim.zombies.every((z) => z.isDead || z.hypnotized)
+    sim.maxPlantsLost !== null &&
+    sim.maxPlantsLost !== undefined &&
+    sim.plantsLost > sim.maxPlantsLost
   ) {
-    sim.phase = 'victory';
-    soundEngine.playVictory();
+    sim.loseReason = `Perdiste más de ${sim.maxPlantsLost} planta${sim.maxPlantsLost === 1 ? '' : 's'} permitida${sim.maxPlantsLost === 1 ? '' : 's'}.`;
+    sim.phase = 'gameover';
+    soundEngine.playDefeat();
+    return;
+  }
+
+  // Victory condition (campaign or Workshop timed survival)
+  if (sim.mode === 'campaign') {
+    const survivedOk =
+      sim.surviveSeconds !== null && sim.surviveSeconds !== undefined && sim.battleTime >= sim.surviveSeconds;
+    const wavesClearedOk = sim.spawnQueue.length === 0 && sim.zombies.every((z) => z.isDead || z.hypnotized);
+    if (survivedOk || wavesClearedOk) {
+      sim.phase = 'victory';
+      soundEngine.playVictory();
+    }
   }
 }
 
 function getPlantRateMultiplier(sim: GameSimulationState, p: PlantInstance): number {
-  const def = PLANTS_DB[p.id];
+  const def = resolvePlantDef(p.id);
+  const { rows } = getSimGridMetrics(sim);
   const cell = sim.grid[p.row]?.[p.col];
   if (!cell) return 1.0;
   let mult = 1.0;
@@ -5118,7 +5532,7 @@ function getPlantRateMultiplier(sim: GameSimulationState, p: PlantInstance): num
       mult *= 1.2;
     } else {
       let lit = false;
-      for (let r = Math.max(0, p.row - 1); r <= Math.min(ROWS - 1, p.row + 1); r++) {
+      for (let r = Math.max(0, p.row - 1); r <= Math.min(rows - 1, p.row + 1); r++) {
         for (let c = Math.max(0, p.col - 1); c <= Math.min(COLS - 1, p.col + 1); c++) {
           if (sim.grid[r][c].inner?.id === 'luminous_mycelium') lit = true;
         }
@@ -5144,12 +5558,12 @@ function getPlantRateMultiplier(sim: GameSimulationState, p: PlantInstance): num
     [p.row, p.col + 1],
   ];
   for (const [nr, nc] of ortho) {
-    if (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS && sim.grid[nr][nc].inner?.id === 'resonator_bamboo') {
+    if (nr >= 0 && nr < rows && nc >= 0 && nc < COLS && sim.grid[nr][nc].inner?.id === 'resonator_bamboo') {
       mult *= 1.25;
       break;
     }
   }
-  for (let rr = Math.max(0, p.row - 1); rr <= Math.min(ROWS - 1, p.row + 1); rr++) {
+  for (let rr = Math.max(0, p.row - 1); rr <= Math.min(rows - 1, p.row + 1); rr++) {
     for (let cc = Math.max(0, p.col - 1); cc <= Math.min(COLS - 1, p.col + 1); cc++) {
       const nb = sim.grid[rr][cc].inner;
       if (nb?.id === 'lantern_berry') mult *= 1.2;
@@ -5168,7 +5582,7 @@ function getPlantRateMultiplier(sim: GameSimulationState, p: PlantInstance): num
     p.id !== 'twin_chili_shooter'
   ) {
     let warmed = false;
-    for (let r = Math.max(0, p.row - 1); r <= Math.min(ROWS - 1, p.row + 1); r++) {
+    for (let r = Math.max(0, p.row - 1); r <= Math.min(rows - 1, p.row + 1); r++) {
       for (let c = Math.max(0, p.col - 1); c <= Math.min(COLS - 1, p.col + 1); c++) {
         const wid = sim.grid[r][c].inner?.id;
         if (
@@ -5196,9 +5610,9 @@ function getPlantRateMultiplier(sim: GameSimulationState, p: PlantInstance): num
   }
 
   // Chrono saboteur aura (-25% rate within 205px)
-  const px = gridToPixel(p.row, p.col);
+  const px = simGridToPixel(sim, p.row, p.col);
   for (const z of sim.zombies) {
-    if (!z.isDead && z.id === 'chrono_saboteur' && Math.hypot(z.x - px.x, gridToPixel(z.row, 0).y - px.y) <= 205) {
+    if (!z.isDead && z.id === 'chrono_saboteur' && Math.hypot(z.x - px.x, simGridToPixel(sim, z.row, 0).y - px.y) <= 205) {
       mult *= 0.75;
       break;
     }
@@ -5213,6 +5627,7 @@ function getLuckyCloverBoost(
   row: number,
   col: number,
 ): { critChance: number; hasClover: boolean } {
+  const { rows } = getSimGridMetrics(sim);
   const dirs = [
     [row - 1, col],
     [row + 1, col],
@@ -5222,7 +5637,7 @@ function getLuckyCloverBoost(
   let hasClover = false;
   let critChance = 0;
   for (const [nr, nc] of dirs) {
-    if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) continue;
+    if (nr < 0 || nr >= rows || nc < 0 || nc >= COLS) continue;
     const nb = sim.grid[nr][nc].inner;
     if (
       nb &&
@@ -5240,6 +5655,7 @@ function getLuckyCloverBoost(
 }
 
 function stepPlants(sim: GameSimulationState, dt: number): void {
+  const { rows } = getSimGridMetrics(sim);
   // Update mirage walls
   for (let i = sim.mirageWalls.length - 1; i >= 0; i--) {
     const mw = sim.mirageWalls[i];
@@ -5255,13 +5671,13 @@ function stepPlants(sim: GameSimulationState, dt: number): void {
 
   // Collect global rhizome clovers count
   let cloverCount = 0;
-  for (let r = 0; r < ROWS; r++) {
+  for (let r = 0; r < rows; r++) {
     for (let c = 0; c < COLS; c++) {
       if (sim.grid[r][c].inner?.id === 'rhizome_clover') cloverCount++;
     }
   }
 
-  for (let r = 0; r < ROWS; r++) {
+  for (let r = 0; r < rows; r++) {
     for (let c = 0; c < COLS; c++) {
       const cell = sim.grid[r][c];
       for (const p of getCellPlants(cell)) {
@@ -5316,7 +5732,8 @@ function stepSinglePlant(
   dt: number,
   cloverCount: number,
 ): void {
-        const px = gridToPixel(r, c);
+        const { rows } = getSimGridMetrics(sim);
+        const px = simGridToPixel(sim, r, c);
         const rate = getPlantRateMultiplier(sim, p);
         const dmgMult = cell.hasBoostTile ? 1.15 : 1.0;
         const clover = getLuckyCloverBoost(sim, r, c);
@@ -5328,12 +5745,289 @@ function stepSinglePlant(
           };
         };
 
+        // Workshop Custom Plants full runtime behavior
+        if (isWorkshopPlantId(p.id)) {
+          const ws = getWorkshopPlant(p.id);
+          if (!ws) return;
+
+          // 1) Passive 3x3 aura healing
+          if (ws.onHitEffects.healNearbyDps > 0) {
+            for (let rr = Math.max(0, r - 1); rr <= Math.min(rows - 1, r + 1); rr++) {
+              for (let cc = Math.max(0, c - 1); cc <= Math.min(COLS - 1, c + 1); cc++) {
+                const nb = sim.grid[rr][cc].inner;
+                if (nb && nb.hp < nb.maxHp) {
+                  nb.hp = Math.min(nb.maxHp, nb.hp + ws.onHitEffects.healNearbyDps * dt);
+                }
+              }
+            }
+          }
+
+          // 2) Sun production
+          if (ws.economy.sunAmount > 0) {
+            if (p.stateAge <= dt * 1.5 && p.specialTimer <= 0) {
+              p.specialTimer = Math.max(2, ws.economy.sunInterval * 0.45);
+            }
+            p.specialTimer -= dt * rate;
+            if (p.specialTimer <= 0) {
+              p.specialTimer = ws.economy.sunInterval;
+              p.attackAnimTimer = 0.28;
+              if (!sim.infiniteSun) {
+                sim.suns.push({
+                  uid: allocUid(sim),
+                  x: px.x + (Math.random() - 0.5) * 18,
+                  y: px.y - 18,
+                  targetY: px.y + 18,
+                  amount: ws.economy.sunAmount,
+                  lifetime: 0,
+                  maxLifetime: 10,
+                  fromSky: false,
+                  collected: false,
+                  collectProgress: 0,
+                });
+              }
+            }
+          }
+
+          // 3) Coin production
+          if (ws.economy.coinInterval > 0) {
+            if (p.stateAge <= dt * 1.5 && p.chargeTimer <= 0) {
+              p.chargeTimer = ws.economy.coinInterval;
+            }
+            p.chargeTimer -= dt * rate;
+            if (p.chargeTimer <= 0) {
+              p.chargeTimer = ws.economy.coinInterval;
+              p.attackAnimTimer = 0.24;
+              spawnCoinOrb(sim, px.x + 8, px.y - 10, ws.economy.coinInterval <= 12 ? 'silver' : 'gold');
+            }
+          }
+
+          // 4) Combat attack
+          if (ws.attackPattern === 'none' || ws.damage <= 0 || p.blindTimer > 0) return;
+
+          if (ws.plantType === 'instant') {
+            if (p.stateAge < 0.14) return;
+            for (const z of sim.zombies) {
+              if (!z.isDead && !z.hypnotized && Math.abs(z.row - r) <= 1 && Math.abs(z.x - px.x) <= 1.7 * CELL_W) {
+                damageZombie(sim, z, ws.damage * dmgMult, {
+                  isFire: ws.projectileKind === 'fire_pea',
+                  isIce: ws.projectileKind === 'snow_pea' || ws.onHitEffects.freezeSec > 0,
+                  isElectric: ws.onHitEffects.chainElectric,
+                  ignoreShield: ws.onHitEffects.ignoreShields,
+                });
+                if (ws.onHitEffects.freezeSec > 0 && z.ccImmunityTimer <= 0) {
+                  z.freezeTimer = Math.max(z.freezeTimer, ws.onHitEffects.freezeSec);
+                }
+                if (ws.onHitEffects.slowPct > 0 && z.ccImmunityTimer <= 0) {
+                  z.slowAmount = Math.max(z.slowAmount, ws.onHitEffects.slowPct / 100);
+                  z.slowTimer = Math.max(z.slowTimer, 4.0);
+                }
+                if (ws.onHitEffects.pushbackPx > 0) {
+                  z.x = Math.min(CANVAS_W - 20, z.x + ws.onHitEffects.pushbackPx);
+                }
+              }
+            }
+            sim.fumeClouds.push({
+              kind: ws.projectileKind === 'fire_pea' ? 'explosion' : 'thyme',
+              x: px.x,
+              y: px.y,
+              radius: 165,
+              life: 0.48,
+              maxLife: 0.48,
+            });
+            spawnParticles(sim, px.x, px.y, ws.tintColor || '#f97316', 18, 165);
+            soundEngine.playExplosion();
+            cell.inner = null;
+            return;
+          }
+
+          p.attackTimer -= dt * rate;
+          if (p.attackTimer > 0) return;
+
+          const projKind: Projectile['kind'] =
+            ws.projectileKind === 'fire_pea'
+              ? 'fire_pea'
+              : ws.projectileKind === 'snow_pea'
+              ? 'snow_pea'
+              : ws.projectileKind === 'spore'
+              ? 'spore'
+              : ws.projectileKind === 'laser'
+              ? 'laser'
+              : ws.projectileKind === 'star'
+              ? 'star'
+              : ws.projectileKind === 'melon'
+              ? 'melon'
+              : ws.projectileKind === 'boomerang'
+              ? 'boomerang'
+              : 'pea';
+
+          const isFire = ws.projectileKind === 'fire_pea';
+          const isIce = ws.projectileKind === 'snow_pea' || ws.onHitEffects.freezeSec > 0 || ws.onHitEffects.slowPct > 0;
+          const isElectric = ws.onHitEffects.chainElectric;
+          const perShotDmg = ws.damage * dmgMult;
+          const bursts = Math.max(1, Math.min(6, ws.burstCount));
+
+          if (
+            ws.attackPattern === 'straight' ||
+            ws.attackPattern === 'lobbed' ||
+            ws.attackPattern === 'piercing' ||
+            ws.attackPattern === 'boomerang'
+          ) {
+            if (!hasVisibleTargetInLane(sim, r, px.x)) return;
+            p.attackTimer = ws.attackInterval;
+            p.attackAnimTimer = 0.24;
+            const isBoomerang = ws.attackPattern === 'boomerang' || ws.projectileKind === 'boomerang';
+            const isPiercing = ws.attackPattern === 'piercing' || isBoomerang || ws.onHitEffects.pierceCount > 0;
+            const pierceLeft = Math.max(
+              1,
+              ws.onHitEffects.pierceCount > 0
+                ? ws.onHitEffects.pierceCount + 1
+                : ws.attackPattern === 'piercing'
+                ? 5
+                : isBoomerang
+                ? 4
+                : 1,
+            );
+            for (let k = 0; k < bursts; k++) {
+              sim.projectiles.push(
+                makeProj(sim, projKind, r, px.x + 20 + k * 14, px.y - 8, 470, 0, perShotDmg, {
+                  isFire,
+                  isIce,
+                  isElectric,
+                  chainElectric: ws.onHitEffects.chainElectric,
+                  piercing: isPiercing,
+                  pierceLeft,
+                  isLobbed: ws.attackPattern === 'lobbed' || ws.onHitEffects.ignoreShields,
+                  aoeRadius: ws.projectileKind === 'melon' ? 95 : 0,
+                  splashDamage: ws.projectileKind === 'melon' ? perShotDmg * 0.5 : undefined,
+                  appliesSlow: ws.onHitEffects.slowPct > 0 ? ws.onHitEffects.slowPct / 100 : undefined,
+                  appliesFreeze: ws.onHitEffects.freezeSec > 0 ? ws.onHitEffects.freezeSec : undefined,
+                  appliesCustomPoisonDps: ws.onHitEffects.poisonDps > 0 ? ws.onHitEffects.poisonDps : undefined,
+                  appliesCustomPoisonSec: ws.onHitEffects.poisonSec > 0 ? ws.onHitEffects.poisonSec : undefined,
+                  pushbackPx: ws.onHitEffects.pushbackPx > 0 ? ws.onHitEffects.pushbackPx : undefined,
+                  boomerangOriginX: isBoomerang ? px.x : undefined,
+                  boomerangReturning: isBoomerang ? false : undefined,
+                }),
+              );
+            }
+            sim.muzzleFlashes.push({ x: px.x + 22, y: px.y - 8, color: ws.tintColor || '#bef264', life: 0.14, maxLife: 0.14, radius: 13 });
+            soundEngine.playShoot();
+            return;
+          }
+
+          if (ws.attackPattern === 'melee') {
+            const meleeTargets = sim.zombies
+              .filter(
+                (z) =>
+                  !z.isDead &&
+                  !z.hypnotized &&
+                  z.row === r &&
+                  !z.underground &&
+                  !z.paragliding &&
+                  z.x >= px.x - 20 &&
+                  z.x <= px.x + 1.55 * CELL_W,
+              )
+              .sort((a, b) => a.x - b.x)
+              .slice(0, 2);
+            if (meleeTargets.length > 0) {
+              p.attackTimer = ws.attackInterval;
+              p.attackAnimTimer = 0.24;
+              for (const tz of meleeTargets) {
+                const rm = rollMeleeOpts({ isFire, isIce, isElectric, ignoreShield: ws.onHitEffects.ignoreShields });
+                damageZombie(sim, tz, perShotDmg * rm.mult, rm.opts);
+                if (ws.onHitEffects.slowPct > 0 && tz.ccImmunityTimer <= 0) {
+                  tz.slowAmount = Math.max(tz.slowAmount, ws.onHitEffects.slowPct / 100);
+                  tz.slowTimer = Math.max(tz.slowTimer, 4.0);
+                }
+                if (ws.onHitEffects.freezeSec > 0 && tz.ccImmunityTimer <= 0) {
+                  tz.freezeTimer = Math.max(tz.freezeTimer, ws.onHitEffects.freezeSec);
+                }
+                if (ws.onHitEffects.poisonDps > 0 && ws.onHitEffects.poisonSec > 0) {
+                  tz.customPoisonDps = ws.onHitEffects.poisonDps;
+                  tz.customPoisonTimer = ws.onHitEffects.poisonSec;
+                }
+                if (ws.onHitEffects.pushbackPx > 0) {
+                  tz.x = Math.min(CANVAS_W - 20, tz.x + ws.onHitEffects.pushbackPx);
+                }
+                if (ws.onHitEffects.chainElectric) {
+                  triggerLightningChain(sim, tz.row, tz.x, Math.round(perShotDmg * 0.5), 2);
+                }
+              }
+              soundEngine.playHit();
+            }
+            return;
+          }
+
+          if (ws.attackPattern === 'area_3x3') {
+            const nearby = sim.zombies.filter(
+              (z) => !z.isDead && !z.hypnotized && Math.abs(z.row - r) <= 1 && Math.abs(z.x - px.x) <= 1.65 * CELL_W,
+            );
+            if (nearby.length > 0) {
+              p.attackTimer = ws.attackInterval;
+              p.attackAnimTimer = 0.28;
+              for (const tz of nearby) {
+                const rm = rollMeleeOpts({ isFire, isIce, isElectric, ignoreShield: ws.onHitEffects.ignoreShields });
+                damageZombie(sim, tz, perShotDmg * rm.mult, rm.opts);
+                if (ws.onHitEffects.slowPct > 0 && tz.ccImmunityTimer <= 0) {
+                  tz.slowAmount = Math.max(tz.slowAmount, ws.onHitEffects.slowPct / 100);
+                  tz.slowTimer = Math.max(tz.slowTimer, 4.0);
+                }
+                if (ws.onHitEffects.freezeSec > 0 && tz.ccImmunityTimer <= 0) {
+                  tz.freezeTimer = Math.max(tz.freezeTimer, ws.onHitEffects.freezeSec);
+                }
+                if (ws.onHitEffects.poisonDps > 0 && ws.onHitEffects.poisonSec > 0) {
+                  tz.customPoisonDps = ws.onHitEffects.poisonDps;
+                  tz.customPoisonTimer = ws.onHitEffects.poisonSec;
+                }
+                if (ws.onHitEffects.pushbackPx > 0) {
+                  tz.x = Math.min(CANVAS_W - 20, tz.x + ws.onHitEffects.pushbackPx);
+                }
+              }
+              sim.fumeClouds.push({ kind: isFire ? 'fire' : 'thyme', x: px.x, y: px.y, radius: 1.55 * CELL_W, life: 0.3, maxLife: 0.3 });
+              soundEngine.playHit();
+            }
+            return;
+          }
+
+          if (ws.attackPattern === 'all_dirs') {
+            if (sim.zombies.some((z) => !z.isDead && !z.hypnotized)) {
+              p.attackTimer = ws.attackInterval;
+              p.attackAnimTimer = 0.25;
+              const dirs: Array<[number, number]> = [
+                [0, -340],
+                [0, 340],
+                [-340, 0],
+                [290, -180],
+                [290, 180],
+              ];
+              for (const [vx, vy] of dirs) {
+                sim.projectiles.push(
+                  makeProj(sim, projKind === 'pea' ? 'star' : projKind, r, px.x, px.y, vx, vy, perShotDmg, {
+                    isFire,
+                    isIce,
+                    isElectric,
+                    piercing: ws.onHitEffects.pierceCount > 0,
+                    pierceLeft: Math.max(1, ws.onHitEffects.pierceCount + 1),
+                    appliesSlow: ws.onHitEffects.slowPct > 0 ? ws.onHitEffects.slowPct / 100 : undefined,
+                    appliesFreeze: ws.onHitEffects.freezeSec > 0 ? ws.onHitEffects.freezeSec : undefined,
+                    appliesCustomPoisonDps: ws.onHitEffects.poisonDps > 0 ? ws.onHitEffects.poisonDps : undefined,
+                    appliesCustomPoisonSec: ws.onHitEffects.poisonSec > 0 ? ws.onHitEffects.poisonSec : undefined,
+                    pushbackPx: ws.onHitEffects.pushbackPx > 0 ? ws.onHitEffects.pushbackPx : undefined,
+                  }),
+                );
+              }
+              soundEngine.playShoot();
+            }
+            return;
+          }
+          return;
+        }
+
         // #118 Imitater: spin 1.5s then transform into copied target plant
         if (p.id === 'imitater') {
           p.imitaterTimer = (p.imitaterTimer ?? 1.5) - dt;
           if (p.imitaterTimer <= 0) {
             const targetId = p.imitaterTargetId ?? sim.imitaterTargetId ?? 'peashooter';
-            const targetDef = PLANTS_DB[targetId];
+            const targetDef = resolvePlantDef(targetId);
             if (targetDef.isTilePlant) {
               cell.hasPowerTile = true;
               cell.inner = null;
@@ -5370,12 +6064,12 @@ function stepSinglePlant(
             if (p.plantFoodShotTimer <= 0) {
               p.plantFoodShotTimer = 0.044;
               p.plantFoodShotsLeft = (p.plantFoodShotsLeft ?? 1) - 1;
-              const targetRow = Math.floor(Math.random() * ROWS);
+              const targetRow = Math.floor(Math.random() * rows);
               const dmg = (25 + Math.floor(Math.random() * 36)) * dmgMult;
               sim.projectiles.push(
                 makeProj(sim, 'spectral_seed', targetRow, px.x + 18, px.y - 14, 430, 0, dmg, {
                   targetRow,
-                  targetY: gridToPixel(targetRow, c).y - 6,
+                  targetY: simGridToPixel(sim, targetRow, c).y - 6,
                   critSpectral: true,
                 }),
               );
@@ -5385,13 +6079,13 @@ function stepSinglePlant(
           if (p.attackTimer <= 0 && sim.zombies.some((z) => !z.isDead && !z.underground && z.stealthRevealed)) {
             p.attackTimer = 0.55;
             p.attackAnimTimer = 0.2;
-            const targetRow = Math.floor(Math.random() * ROWS);
+            const targetRow = Math.floor(Math.random() * rows);
             const pool = [8, 15, 24, 35];
             const baseDmg = pool[Math.floor(Math.random() * pool.length)];
             sim.projectiles.push(
               makeProj(sim, 'spectral_seed', targetRow, px.x + 16, px.y - 12, 410, 0, baseDmg * dmgMult, {
                 targetRow,
-                targetY: gridToPixel(targetRow, c).y - 6,
+                targetY: simGridToPixel(sim, targetRow, c).y - 6,
                 critSpectral: baseDmg === 35,
               }),
             );
@@ -5411,9 +6105,9 @@ function stepSinglePlant(
               p.attackTimer = 1.65;
               p.attackAnimTimer = 0.28;
               for (const tr of [r - 1, r, r + 1]) {
-                if (tr >= 0 && tr < ROWS) {
+                if (tr >= 0 && tr < rows) {
                   sim.projectiles.push(
-                    makeProj(sim, 'kaboom_berry', tr, px.x + 18, gridToPixel(tr, c).y - 8, 450, 0, 32 * dmgMult, {
+                    makeProj(sim, 'kaboom_berry', tr, px.x + 18, simGridToPixel(sim, tr, c).y - 8, 450, 0, 32 * dmgMult, {
                       isFire: true,
                       aoeRadius: 52,
                       splashDamage: 10 * dmgMult,
@@ -5469,9 +6163,9 @@ function stepSinglePlant(
               p.attackTimer = 1.5;
               p.attackAnimTimer = 0.24;
               for (const tr of [r - 1, r, r + 1]) {
-                if (tr >= 0 && tr < ROWS) {
+                if (tr >= 0 && tr < rows) {
                   sim.projectiles.push(
-                    makeProj(sim, 'cactus_spine', tr, px.x + 22, gridToPixel(tr, c).y - 6, 510, 0, 24 * dmgMult, {
+                    makeProj(sim, 'cactus_spine', tr, px.x + 22, simGridToPixel(sim, tr, c).y - 6, 510, 0, 24 * dmgMult, {
                       piercing: true,
                       pierceLeft: 2,
                     }),
@@ -5594,11 +6288,11 @@ function stepSinglePlant(
               p.rushedHitUids.push(z.uid);
               damageZombie(sim, z, 90 * dmgMult);
               soundEngine.playHit();
-              spawnParticles(sim, p.rollX, gridToPixel(p.row, 0).y, '#a16207', 8, 95);
+              spawnParticles(sim, p.rollX, simGridToPixel(sim, p.row, 0).y, '#a16207', 8, 95);
               if (p.charges > 0) {
                 p.charges -= 1;
                 if (p.row <= 0) p.row = 1;
-                else if (p.row >= ROWS - 1) p.row = ROWS - 2;
+                else if (p.row >= rows - 1) p.row = rows - 2;
                 else p.row = p.laneCycleIndex++ % 2 === 0 ? p.row - 1 : p.row + 1;
               }
             }
@@ -5779,7 +6473,7 @@ function stepSinglePlant(
             p.attackAnimTimer = 0.28;
             let moonLinked = sim.timeOfDay === 'night';
             if (!moonLinked) {
-              for (let mr = Math.max(0, r - 1); mr <= Math.min(ROWS - 1, r + 1); mr++) {
+              for (let mr = Math.max(0, r - 1); mr <= Math.min(rows - 1, r + 1); mr++) {
                 for (let mc = Math.max(0, c - 1); mc <= Math.min(COLS - 1, c + 1); mc++) {
                   if (sim.grid[mr][mc].inner?.id === 'moonflower') moonLinked = true;
                 }
@@ -5806,7 +6500,7 @@ function stepSinglePlant(
 
         // #122 Flamethrower Chili: continuous 1.5-cell fire jet (12 dmg c/0.25s = 48 DPS) + melts 3x3 ice
         if (p.id === 'flamethrower_chili') {
-          for (let mr = Math.max(0, r - 1); mr <= Math.min(ROWS - 1, r + 1); mr++) {
+          for (let mr = Math.max(0, r - 1); mr <= Math.min(rows - 1, r + 1); mr++) {
             for (let mc = Math.max(0, c - 1); mc <= Math.min(COLS - 1, c + 1); mc++) {
               const hz = sim.grid[mr][mc].hazard;
               if (hz && (hz.kind === 'ice_trail' || hz.kind === 'frost_floor')) sim.grid[mr][mc].hazard = null;
@@ -5956,8 +6650,8 @@ function stepSinglePlant(
                 z.poisonTimer = Math.max(z.poisonTimer, 2.5);
                 if (!z.isGargantuar && Math.random() < 0.7) {
                   if (z.row === r) {
-                    z.row = r === 0 ? 1 : r === ROWS - 1 ? ROWS - 2 : Math.random() < 0.5 ? r - 1 : r + 1;
-                  } else if (z.row > r && z.row < ROWS - 1) {
+                    z.row = r === 0 ? 1 : r === rows - 1 ? rows - 2 : Math.random() < 0.5 ? r - 1 : r + 1;
+                  } else if (z.row > r && z.row < rows - 1) {
                     z.row += 1;
                   } else if (z.row < r && z.row > 0) {
                     z.row -= 1;
@@ -6001,7 +6695,7 @@ function stepSinglePlant(
 
         // #140 Ember Poppy: keeps 3x3 warm; lights 4 petals (c/1.2s) then launches 4 homing ember petals (85 + burn)
         if (p.id === 'ember_poppy') {
-          for (let mr = Math.max(0, r - 1); mr <= Math.min(ROWS - 1, r + 1); mr++) {
+          for (let mr = Math.max(0, r - 1); mr <= Math.min(rows - 1, r + 1); mr++) {
             for (let mc = Math.max(0, c - 1); mc <= Math.min(COLS - 1, c + 1); mc++) {
               const hz = sim.grid[mr][mc].hazard;
               if (hz && (hz.kind === 'ice_trail' || hz.kind === 'frost_floor')) sim.grid[mr][mc].hazard = null;
@@ -6574,7 +7268,7 @@ function stepSinglePlant(
                 amount = Math.min(55, 15 + Math.max(0, cloverCount - 1) * 10);
               } else if (p.id === 'moonflower') {
                 let adjShadow = 0;
-                for (let rr = Math.max(0, r - 1); rr <= Math.min(ROWS - 1, r + 1); rr++) {
+                for (let rr = Math.max(0, r - 1); rr <= Math.min(rows - 1, r + 1); rr++) {
                   for (let cc = Math.max(0, c - 1); cc <= Math.min(COLS - 1, c + 1); cc++) {
                     if (rr === r && cc === c) continue;
                     const nb = sim.grid[rr][cc].inner;
@@ -6583,7 +7277,7 @@ function stepSinglePlant(
                       (nb.id === 'moonflower' ||
                         nb.id === 'shadow_peashooter' ||
                         nb.id === 'shadow_rose' ||
-                        PLANTS_DB[nb.id].isMushroom)
+                        resolvePlantDef(nb.id).isMushroom)
                     ) {
                       adjShadow++;
                     }
@@ -6801,14 +7495,15 @@ function stepSinglePlant(
         // Echo Cypress copies plant 1 col behind at 50% rate/power
         if (p.id === 'echo_cypress') {
           const behind = c > 0 ? sim.grid[r][c - 1].inner : null;
-          if (behind && PLANTS_DB[behind.id].damage > 0) {
+          const behindDef = behind ? resolvePlantDef(behind.id) : null;
+          if (behind && behindDef && behindDef.damage > 0) {
             p.attackTimer -= dt * rate;
             if (p.attackTimer <= 0) {
               const target = sim.zombies.find((z) => !z.isDead && z.row === r && z.x >= px.x);
               if (target) {
-                p.attackTimer = Math.max(0.8, (PLANTS_DB[behind.id].attackInterval || 1.4) * 1.5);
+                p.attackTimer = Math.max(0.8, (behindDef.attackInterval || 1.4) * 1.5);
                 sim.projectiles.push(
-                  makeProj(sim, 'pea', r, px.x + 18, px.y - 6, 460, 0, Math.round(PLANTS_DB[behind.id].damage * 0.75)),
+                  makeProj(sim, 'pea', r, px.x + 18, px.y - 6, 460, 0, Math.round(behindDef.damage * 0.75)),
                 );
               }
             }
@@ -6913,7 +7608,7 @@ function stepSinglePlant(
           p.specialTimer = 14.0;
           p.attackTimer = 8.0;
           for (let k = 0; k < 5; k++) {
-            const tr = k % ROWS;
+            const tr = k % rows;
             sim.projectiles.push(makeProj(sim, 'dandelion', tr, px.x + 15, px.y - 10, 390, (tr - r) * 65, 45 * dmgMult, { aoeRadius: 76 }));
           }
           soundEngine.playShoot();
@@ -7126,9 +7821,9 @@ function stepSinglePlant(
               const dl = sim.grid[r][cc].inner;
               if (dl && dl.id === 'dandelion' && dl.specialTimer <= 0) {
                 dl.specialTimer = 14.0;
-                const dpx = gridToPixel(r, cc);
+                const dpx = simGridToPixel(sim, r, cc);
                 for (let k = 0; k < 5; k++) {
-                  const tr = k % ROWS;
+                  const tr = k % rows;
                   sim.projectiles.push(makeProj(sim, 'dandelion', tr, dpx.x + 15, dpx.y - 10, 390, (tr - r) * 65, 45, { aoeRadius: 76 }));
                 }
               }
@@ -7394,7 +8089,7 @@ function stepSinglePlant(
             flashColor = '#c084fc';
             let nightBonus = sim.timeOfDay === 'night' ? 1.5 : 1.0;
             if (nightBonus === 1.0) {
-              for (let mr = Math.max(0, r - 1); mr <= Math.min(ROWS - 1, r + 1); mr++) {
+              for (let mr = Math.max(0, r - 1); mr <= Math.min(rows - 1, r + 1); mr++) {
                 for (let mc = Math.max(0, c - 1); mc <= Math.min(COLS - 1, c + 1); mc++) {
                   const nbId = sim.grid[mr][mc].inner?.id;
                   if (nbId === 'luminous_mycelium' || nbId === 'moonflower') nightBonus = 1.5;
@@ -7588,10 +8283,10 @@ function stepSinglePlant(
           return;
         }
         if (p.id === 'spiral_fern') {
-          if (sim.zombies.some((z) => !z.isDead && Math.hypot(z.x - px.x, gridToPixel(z.row, 0).y - px.y) <= 2.6 * CELL_W)) {
+          if (sim.zombies.some((z) => !z.isDead && Math.hypot(z.x - px.x, simGridToPixel(sim, z.row, 0).y - px.y) <= 2.6 * CELL_W)) {
             p.attackTimer = 2.0;
             for (const z of sim.zombies) {
-              if (!z.isDead && Math.hypot(z.x - px.x, gridToPixel(z.row, 0).y - px.y) <= 2.6 * CELL_W) {
+              if (!z.isDead && Math.hypot(z.x - px.x, simGridToPixel(sim, z.row, 0).y - px.y) <= 2.6 * CELL_W) {
                 damageZombie(sim, z, 22 * dmgMult, { ignoreShield: true });
               }
             }
@@ -7625,7 +8320,7 @@ function stepSinglePlant(
         }
         if (p.id === 'dandelion') {
           const offsets = [0, -1, 1];
-          const tr = Math.max(0, Math.min(ROWS - 1, r + offsets[p.laneCycleIndex % 3]));
+          const tr = Math.max(0, Math.min(rows - 1, r + offsets[p.laneCycleIndex % 3]));
           p.laneCycleIndex++;
           if (sim.zombies.some((z) => !z.isDead && z.row === tr && z.x >= px.x)) {
             p.attackTimer = 2.8;
@@ -7669,7 +8364,7 @@ function stepSinglePlant(
             p.attackAnimTimer = 0.3;
             for (let k = 0; k < 3; k++) {
               const tz = alive[Math.floor(Math.random() * alive.length)];
-              const ty = gridToPixel(tz.row, 0).y - 8;
+              const ty = simGridToPixel(sim, tz.row, 0).y - 8;
               const dx = tz.x - px.x;
               const dy = ty - px.y;
               const dist = Math.hypot(dx, dy) || 1;
@@ -7692,7 +8387,7 @@ function stepSinglePlant(
           if (sim.zombies.some((z) => !z.isDead && !z.hypnotized && Math.abs(z.row - r) <= 1 && z.x >= px.x - 15)) {
             p.attackTimer = 2.3;
             p.attackAnimTimer = 0.28;
-            const lanes = [r - 1, r, r + 1].filter((rr) => rr >= 0 && rr < ROWS);
+            const lanes = [r - 1, r, r + 1].filter((rr) => rr >= 0 && rr < rows);
             for (let k = 0; k < 10; k++) {
               const tr = lanes[k % lanes.length];
               const spreadVy = (tr - r) * 85 + ((k % 3) - 1) * 28;
@@ -7726,7 +8421,7 @@ function stepSinglePlant(
             p.attackTimer = 2.3;
             p.attackAnimTimer = 0.3;
             const tz = alive[0];
-            const ty = gridToPixel(tz.row, 0).y - 8;
+            const ty = simGridToPixel(sim, tz.row, 0).y - 8;
             const dx = tz.x - px.x;
             const dy = ty - px.y;
             const dist = Math.hypot(dx, dy) || 1;
@@ -7747,7 +8442,7 @@ function stepSinglePlant(
             p.attackAnimTimer = 0.35;
             for (let dr = -1; dr <= 1; dr++) {
               const tr = r + dr;
-              if (tr < 0 || tr >= ROWS) continue;
+              if (tr < 0 || tr >= rows) continue;
               for (const z of sim.zombies) {
                 if (!z.isDead && !z.hypnotized && z.row === tr && z.x >= px.x - 15) {
                   const rm = rollMeleeOpts({ isFire: true, ignoreShield: true });
@@ -7759,7 +8454,7 @@ function stepSinglePlant(
               sim.fumeClouds.push({
                 kind: 'fire',
                 x: px.x + (CANVAS_W - px.x) * 0.5,
-                y: gridToPixel(tr, 0).y,
+                y: simGridToPixel(sim, tr, 0).y,
                 radius: CANVAS_W - px.x,
                 life: 0.28,
                 maxLife: 0.28,
@@ -7825,7 +8520,7 @@ function stepSinglePlant(
           return;
         }
         if (p.id === 'twin_chili_shooter') {
-          for (let mr = Math.max(0, r - 1); mr <= Math.min(ROWS - 1, r + 1); mr++) {
+          for (let mr = Math.max(0, r - 1); mr <= Math.min(rows - 1, r + 1); mr++) {
             for (let mc = Math.max(0, c - 1); mc <= Math.min(COLS - 1, c + 1); mc++) {
               const hz = sim.grid[mr][mc].hazard;
               if (hz && (hz.kind === 'ice_trail' || hz.kind === 'frost_floor')) sim.grid[mr][mc].hazard = null;
@@ -7839,7 +8534,7 @@ function stepSinglePlant(
           if (hasTarget) {
             p.attackTimer = 1.7;
             p.attackAnimTimer = 0.24;
-            const vyList = r === 0 ? [0, 88] : r === ROWS - 1 ? [-88, 0] : [-88, 88];
+            const vyList = r === 0 ? [0, 88] : r === rows - 1 ? [-88, 0] : [-88, 88];
             for (const vy of vyList) {
               sim.projectiles.push(
                 makeProj(sim, 'chili_flame', r, px.x + 20, px.y - 8, 460, vy, 34 * dmgMult, {
@@ -7899,9 +8594,9 @@ function stepSinglePlant(
             p.attackTimer = 2.0;
             p.attackAnimTimer = 0.25;
             for (const dr of [-1, 0, 1]) {
-              const tr = Math.max(0, Math.min(ROWS - 1, r + dr));
+              const tr = Math.max(0, Math.min(rows - 1, r + dr));
               sim.projectiles.push(
-                makeProj(sim, 'thistle_down', tr, px.x + 18, gridToPixel(tr, c).y - 10, 410, 0, 28 * dmgMult, {
+                makeProj(sim, 'thistle_down', tr, px.x + 18, simGridToPixel(sim, tr, c).y - 10, 410, 0, 28 * dmgMult, {
                   isAntiAirBonus: true,
                 }),
               );
@@ -7958,7 +8653,7 @@ function stepSinglePlant(
             for (const z of targets) {
               z.pinnedTimer = Math.max(z.pinnedTimer ?? 0, 3.0);
               z.armorHp = Math.floor(z.armorHp * 0.7);
-              spawnParticles(sim, z.x, gridToPixel(z.row, 0).y, '#854d0e', 10, 85);
+              spawnParticles(sim, z.x, simGridToPixel(sim, z.row, 0).y, '#854d0e', 10, 85);
             }
             addFloatingText(sim, px.x, px.y - 24, '¡Raíces!', '#a16207');
             soundEngine.playSmash();
@@ -7988,8 +8683,8 @@ function stepSinglePlant(
                 damageZombie(sim, chain, 21 * dmgMult, { isElectric: true });
                 sim.lightningArcs.push({
                   points: [
-                    { x: z.x, y: gridToPixel(z.row, 0).y - 14 },
-                    { x: chain.x, y: gridToPixel(chain.row, 0).y - 14 },
+                    { x: z.x, y: simGridToPixel(sim, z.row, 0).y - 14 },
+                    { x: chain.x, y: simGridToPixel(sim, chain.row, 0).y - 14 },
                   ],
                   color: '#38bdf8',
                   life: 0.2,
@@ -8077,9 +8772,9 @@ function stepSinglePlant(
             p.attackTimer = 1.4;
             for (const dr of [-1, 0, 1]) {
               const tr = r + dr;
-              if (tr >= 0 && tr < ROWS) {
+              if (tr >= 0 && tr < rows) {
                 sim.projectiles.push(
-                  makeProj(sim, 'pea', tr, px.x + 18, gridToPixel(tr, c).y - 6, 460, 0, 30 * dmgMult, { pushbackPx: 30 }),
+                  makeProj(sim, 'pea', tr, px.x + 18, simGridToPixel(sim, tr, c).y - 6, 460, 0, 30 * dmgMult, { pushbackPx: 30 }),
                 );
               }
             }
@@ -8097,7 +8792,7 @@ function hasVisibleTargetInLane(sim: GameSimulationState, row: number, fromX: nu
   // Check grave or tomb obstacle ahead
   for (let c = 0; c < COLS; c++) {
     const hz = sim.grid[row][c].hazard;
-    if (hz && (hz.kind === 'grave' || hz.kind === 'tomb_obstacle') && gridToPixel(row, c).x > fromX) {
+    if (hz && (hz.kind === 'grave' || hz.kind === 'tomb_obstacle') && simGridToPixel(sim, row, c).x > fromX) {
       return true;
     }
   }
@@ -8105,11 +8800,12 @@ function hasVisibleTargetInLane(sim: GameSimulationState, row: number, fromX: nu
 }
 
 function stepProjectiles(sim: GameSimulationState, dt: number): void {
+  const { rows, originY, cellH } = getSimGridMetrics(sim);
   // Spatial Partitioning: populate pre-allocated per-row zombie buckets once per frame
-  for (let r = 0; r < ROWS; r++) ROW_BUCKETS[r].length = 0;
+  for (let r = 0; r < rows; r++) ROW_BUCKETS[r].length = 0;
   for (let zi = 0; zi < sim.zombies.length; zi++) {
     const zb = sim.zombies[zi];
-    if (!zb.isDead && zb.row >= 0 && zb.row < ROWS) {
+    if (!zb.isDead && zb.row >= 0 && zb.row < rows) {
       ROW_BUCKETS[zb.row].push(zb);
     }
   }
@@ -8127,7 +8823,7 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
         sim.zombies.find((z) => !z.isDead && !z.underground && (z.id === 'zombie_wasp' || z.id === 'zombie_chicken')) ??
         sim.zombies.find((z) => !z.isDead && !z.underground);
       if (target) {
-        const ty = gridToPixel(target.row, 0).y - 12;
+        const ty = simGridToPixel(sim, target.row, 0).y - 12;
         const dx = target.x - pr.x;
         const dy = ty - pr.y;
         const dist = Math.hypot(dx, dy) || 1;
@@ -8160,7 +8856,7 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
       }
       if (target) {
         pr.targetUid = target.uid;
-        const ty = gridToPixel(target.row, 0).y - 10;
+        const ty = simGridToPixel(sim, target.row, 0).y - 10;
         const dx = target.x - pr.x;
         const dy = ty - pr.y;
         const dist = Math.hypot(dx, dy) || 1;
@@ -8171,7 +8867,7 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
     } else if (pr.homingMode === 'random_zombie' && pr.targetUid !== undefined) {
       const target = sim.zombies.find((z) => z.uid === pr.targetUid && !z.isDead && !z.hypnotized);
       if (target) {
-        const ty = gridToPixel(target.row, 0).y - 10;
+        const ty = simGridToPixel(sim, target.row, 0).y - 10;
         const dx = target.x - pr.x;
         const dy = ty - pr.y;
         const dist = Math.hypot(dx, dy) || 1;
@@ -8186,22 +8882,22 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
 
     // Update row dynamically for angled/diagonal shots (e.g. chili_flame, agave_boomerang)
     if (pr.vy !== 0) {
-      const movedCell = pixelToGrid(pr.x, pr.y);
+      const movedCell = simPixelToGrid(sim, pr.x, pr.y);
       if (movedCell) pr.row = movedCell.row;
     }
 
     // Dragon Pitaya top/bottom border bounce (up to 3 bounces)
     if (pr.borderBouncesLeft && pr.borderBouncesLeft > 0) {
-      if (pr.y < GRID_ORIGIN_Y + 14) {
-        pr.y = GRID_ORIGIN_Y + 14;
+      if (pr.y < originY + 14) {
+        pr.y = originY + 14;
         pr.vy = Math.abs(pr.vy);
         pr.borderBouncesLeft -= 1;
-      } else if (pr.y > GRID_ORIGIN_Y + ROWS * CELL_H - 14) {
-        pr.y = GRID_ORIGIN_Y + ROWS * CELL_H - 14;
+      } else if (pr.y > originY + rows * cellH - 14) {
+        pr.y = originY + rows * cellH - 14;
         pr.vy = -Math.abs(pr.vy);
         pr.borderBouncesLeft -= 1;
       }
-      const gCoord = pixelToGrid(pr.x, pr.y);
+      const gCoord = simPixelToGrid(sim, pr.x, pr.y);
       if (gCoord) pr.row = gCoord.row;
     }
 
@@ -8212,7 +8908,7 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
         pr.sparkTimer = 0.35;
         for (const rOff of [-1, 1]) {
           const adjRow = pr.row + rOff;
-          if (adjRow < 0 || adjRow >= ROWS) continue;
+          if (adjRow < 0 || adjRow >= rows) continue;
           const bucket = ROW_BUCKETS[adjRow];
           for (let bi = 0; bi < bucket.length; bi++) {
             const z = bucket[bi];
@@ -8221,7 +8917,7 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
               sim.lightningArcs.push({
                 points: [
                   { x: pr.x, y: pr.y },
-                  { x: z.x, y: gridToPixel(z.row, 0).y - 16 },
+                  { x: z.x, y: simGridToPixel(sim, z.row, 0).y - 16 },
                 ],
                 color: '#38bdf8',
                 life: 0.18,
@@ -8250,18 +8946,18 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
 
     // Hydraulic cucumber bounce on top/bottom bounds
     if (pr.kind === 'cucumber_bounce') {
-      if (pr.y < GRID_ORIGIN_Y + 15) {
-        pr.y = GRID_ORIGIN_Y + 15;
+      if (pr.y < originY + 15) {
+        pr.y = originY + 15;
         pr.vy = Math.abs(pr.vy);
-      } else if (pr.y > GRID_ORIGIN_Y + ROWS * CELL_H - 15) {
-        pr.y = GRID_ORIGIN_Y + ROWS * CELL_H - 15;
+      } else if (pr.y > originY + rows * cellH - 15) {
+        pr.y = originY + rows * cellH - 15;
         pr.vy = -Math.abs(pr.vy);
       }
     }
 
     // Voltaic vine cable cross check (+6 electric damage) & Torchwood / Prism Tulip conversions
     if (!pr.fromZombie) {
-      const cellCoord = pixelToGrid(pr.x, pr.y);
+      const cellCoord = simPixelToGrid(sim, pr.x, pr.y);
       if (cellCoord) {
         const crossPlant = sim.grid[cellCoord.row][cellCoord.col].inner;
         if (!pr.voltaicBoosted && crossPlant?.id === 'voltaic_vine') {
@@ -8290,14 +8986,14 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
 
     // Portal Lotus duplication
     if (!pr.fromZombie && !pr.portalUsed && sim.portals.blue && sim.portals.orange) {
-      const cellCoord = pixelToGrid(pr.x, pr.y);
+      const cellCoord = simPixelToGrid(sim, pr.x, pr.y);
       if (cellCoord) {
         const inBlue = cellCoord.row === sim.portals.blue.row && cellCoord.col === sim.portals.blue.col;
         const inOrange = cellCoord.row === sim.portals.orange.row && cellCoord.col === sim.portals.orange.col;
         if (inBlue || inOrange) {
           pr.portalUsed = true;
           const exitCell = inBlue ? sim.portals.orange : sim.portals.blue;
-          const epx = gridToPixel(exitCell.row, exitCell.col);
+          const epx = simGridToPixel(sim, exitCell.row, exitCell.col);
           sim.projectiles.push({
             ...pr,
             uid: allocUid(sim),
@@ -8313,7 +9009,7 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
 
     if (pr.maxX !== undefined && (pr.vx > 0 ? pr.x >= pr.maxX : pr.x <= pr.maxX)) {
       if (pr.spawnsAcidPool) {
-        const ac = pixelToGrid(pr.x, pr.y);
+        const ac = simPixelToGrid(sim, pr.x, pr.y);
         if (ac) {
           sim.grid[ac.row][ac.col].hazard = { kind: 'acid_pool', hp: 999, maxHp: 999, timer: 8.0 };
         }
@@ -8328,7 +9024,7 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
 
     // Enemy projectile
     if (pr.fromZombie) {
-      const gCell = pixelToGrid(pr.x, pr.y);
+      const gCell = simPixelToGrid(sim, pr.x, pr.y);
       const targetPlant = gCell ? getPlantAt(sim, gCell.row, gCell.col) : null;
       if (gCell && targetPlant && !pr.hitUids.includes(targetPlant.uid)) {
         if (targetPlant.id === 'mantis_orchid' && targetPlant.hidden) {
@@ -8388,23 +9084,23 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
       let mag: ZombieInstance | undefined;
       for (let rOff = -1; rOff <= 1 && !mag; rOff++) {
         const br = pr.row + rOff;
-        if (br < 0 || br >= ROWS) continue;
+        if (br < 0 || br >= rows) continue;
         const bucket = ROW_BUCKETS[br];
         for (let bi = 0; bi < bucket.length; bi++) {
           const z = bucket[bi];
-          if (!z.isDead && !z.hypnotized && z.id === 'scrap_magnet_zombie' && Math.hypot(z.x - pr.x, gridToPixel(z.row, 0).y - pr.y) <= 155) {
+          if (!z.isDead && !z.hypnotized && z.id === 'scrap_magnet_zombie' && Math.hypot(z.x - pr.x, simGridToPixel(sim, z.row, 0).y - pr.y) <= 155) {
             mag = z;
             break;
           }
         }
       }
       if (mag) {
-        pr.y += (gridToPixel(mag.row, 0).y - pr.y) * Math.min(1, dt * 7);
+        pr.y += (simGridToPixel(sim, mag.row, 0).y - pr.y) * Math.min(1, dt * 7);
       }
     }
 
     // Friendly projectile hit grave/tomb/coral/crystal obstacle (lobbed shots fly over!)
-    const hitCell = pixelToGrid(pr.x, pr.y);
+    const hitCell = simPixelToGrid(sim, pr.x, pr.y);
     if (hitCell && !pr.isLobbed) {
       const hz = sim.grid[hitCell.row][hitCell.col].hazard;
       if (
@@ -8427,7 +9123,7 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
       let holo: ZombieInstance | undefined;
       for (let rOff = -1; rOff <= 1 && !holo; rOff++) {
         const br = pr.row + rOff;
-        if (br < 0 || br >= ROWS) continue;
+        if (br < 0 || br >= rows) continue;
         const bucket = ROW_BUCKETS[br];
         for (let bi = 0; bi < bucket.length; bi++) {
           const z = bucket[bi];
@@ -8455,13 +9151,13 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
 
     // Row-Bucket Spatial Partitioning lookup across candidate rows [pr.row - 1 .. pr.row + 1]
     const candRowStart = Math.max(0, pr.row - 1);
-    const candRowEnd = Math.min(ROWS - 1, pr.row + 1);
+    const candRowEnd = Math.min(rows - 1, pr.row + 1);
     let scarecrowTarget: ZombieInstance | undefined;
     let normalTarget: ZombieInstance | undefined;
 
     for (let br = candRowStart; br <= candRowEnd; br++) {
       const bucket = ROW_BUCKETS[br];
-      const laneDeltaY = Math.abs(gridToPixel(br, 0).y - pr.y);
+      const laneDeltaY = Math.abs(simGridToPixel(sim, br, 0).y - pr.y);
       if (laneDeltaY > 46) continue;
       for (let bi = 0; bi < bucket.length; bi++) {
         const z = bucket[bi];
@@ -8573,8 +9269,8 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
 
       if (isSimpleStraight && target.id === 'prism_shield_zombie' && target.shieldHp > 0) {
         for (const rOff of [-1, 1]) {
-          const nr = Math.max(0, Math.min(ROWS - 1, target.row + rOff));
-          sim.projectiles.push(makeProj(sim, 'pea', nr, pr.x + 12, gridToPixel(nr, 0).y, 440, 0, pr.damage * 0.5));
+          const nr = Math.max(0, Math.min(rows - 1, target.row + rOff));
+          sim.projectiles.push(makeProj(sim, 'pea', nr, pr.x + 12, simGridToPixel(sim, nr, 0).y, 440, 0, pr.damage * 0.5));
         }
       }
 
@@ -8586,7 +9282,7 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
 
       if (pr.spawnsAcidPool) {
         target.shieldHp = 0;
-        const ac = pixelToGrid(target.x, pr.y) ?? hitCell;
+        const ac = simPixelToGrid(sim, target.x, pr.y) ?? hitCell;
         if (ac) {
           sim.grid[ac.row][ac.col].hazard = { kind: 'acid_pool', hp: 999, maxHp: 999, timer: 8.0 };
         }
@@ -8621,7 +9317,7 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
       });
 
       if (pr.leavesBramble) {
-        const bc = pixelToGrid(target.x, pr.y) ?? hitCell;
+        const bc = simPixelToGrid(sim, target.x, pr.y) ?? hitCell;
         if (
           bc &&
           (!sim.grid[bc.row][bc.col].hazard ||
@@ -8642,9 +9338,11 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
         target.soakedTimer = Math.max(target.soakedTimer, 3.0);
         if (target.id === 'torch_explorer' && !target.releasedSubUnits) {
           target.releasedSubUnits = true;
-          addFloatingText(sim, target.x, gridToPixel(target.row, 0).y - 26, '¡Apagado!', '#67e8f9');
+          addFloatingText(sim, target.x, simGridToPixel(sim, target.row, 0).y - 26, '¡Apagado!', '#67e8f9');
         }
       }
+
+      const wsTarget = target.customWorkshopId ? getWorkshopZombie(target.customWorkshopId) : undefined;
 
       if (pr.appliesBurn) {
         target.burnTimer = 3.0;
@@ -8660,7 +9358,25 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
         target.sapTimer = Math.max(target.sapTimer ?? 0, pr.appliesSap);
       }
 
-      if (pr.appliesFrostHit && target.ccImmunityTimer <= 0 && target.id !== 'zomboni' && target.id !== 'garg_frost') {
+      if (
+        pr.appliesFreeze &&
+        pr.appliesFreeze > 0 &&
+        target.ccImmunityTimer <= 0 &&
+        !wsTarget?.immunities.iceImmune &&
+        target.id !== 'zomboni' &&
+        target.id !== 'garg_frost'
+      ) {
+        target.freezeTimer = Math.max(target.freezeTimer, pr.appliesFreeze);
+        target.isFrozenIceBlock = true;
+      }
+
+      if (
+        pr.appliesFrostHit &&
+        target.ccImmunityTimer <= 0 &&
+        !wsTarget?.immunities.iceImmune &&
+        target.id !== 'zomboni' &&
+        target.id !== 'garg_frost'
+      ) {
         target.frostHits = (target.frostHits ?? 0) + 1;
         if (target.frostHits >= 3) {
           target.frostHits = 0;
@@ -8672,19 +9388,26 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
         }
       }
 
-      if (pr.isBelladonna) {
-        target.poisonStacks = Math.min(4, target.poisonStacks + 1);
-        target.poisonTimer = 6.0;
-      } else if (pr.appliesPoison) {
-        const stacks = pr.kind === 'venom_thorn' ? 2 : 1;
-        target.poisonStacks = Math.min(3, target.poisonStacks + stacks);
-        target.poisonTimer = 4.0;
-        if (target.ccImmunityTimer <= 0 && pr.kind === 'goo') {
-          target.slowAmount = Math.max(target.slowAmount, 0.5);
-          target.slowTimer = Math.max(target.slowTimer, 3.0);
+      if (pr.appliesCustomPoisonDps && pr.appliesCustomPoisonDps > 0 && pr.appliesCustomPoisonSec && pr.appliesCustomPoisonSec > 0 && !wsTarget?.immunities.poisonImmune) {
+        target.customPoisonDps = Math.max(target.customPoisonDps ?? 0, pr.appliesCustomPoisonDps);
+        target.customPoisonTimer = Math.max(target.customPoisonTimer ?? 0, pr.appliesCustomPoisonSec);
+      }
+
+      if (!wsTarget?.immunities.poisonImmune) {
+        if (pr.isBelladonna) {
+          target.poisonStacks = Math.min(4, target.poisonStacks + 1);
+          target.poisonTimer = 6.0;
+        } else if (pr.appliesPoison) {
+          const stacks = pr.kind === 'venom_thorn' ? 2 : 1;
+          target.poisonStacks = Math.min(3, target.poisonStacks + stacks);
+          target.poisonTimer = 4.0;
+          if (target.ccImmunityTimer <= 0 && pr.kind === 'goo') {
+            target.slowAmount = Math.max(target.slowAmount, 0.5);
+            target.slowTimer = Math.max(target.slowTimer, 3.0);
+          }
         }
       }
-      if (pr.appliesSlow && target.ccImmunityTimer <= 0 && target.id !== 'zomboni' && target.id !== 'garg_frost') {
+      if (pr.appliesSlow && target.ccImmunityTimer <= 0 && !wsTarget?.immunities.iceImmune && target.id !== 'zomboni' && target.id !== 'garg_frost') {
         target.slowAmount = Math.max(target.slowAmount, pr.appliesSlow);
         target.slowTimer = Math.max(target.slowTimer, 4.0);
       }
@@ -8706,7 +9429,7 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
       if (pr.isSapCone) {
         target.sapStacks = Math.max(target.sapStacks ?? 0, 2);
         target.sapTimer = Math.max(target.sapTimer ?? 0, 2.0);
-        const sapCell = pixelToGrid(target.x, pr.y) ?? hitCell;
+        const sapCell = simPixelToGrid(sim, target.x, pr.y) ?? hitCell;
         if (
           sapCell &&
           (!sim.grid[sapCell.row][sapCell.col].hazard ||
@@ -8729,8 +9452,8 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
           damageZombie(sim, chain, 18, { isElectric: true, isCloverBonus: pr.killsAwardBonus });
           sim.lightningArcs.push({
             points: [
-              { x: target.x, y: gridToPixel(target.row, 0).y - 12 },
-              { x: chain.x, y: gridToPixel(chain.row, 0).y - 12 },
+              { x: target.x, y: simGridToPixel(sim, target.row, 0).y - 12 },
+              { x: chain.x, y: simGridToPixel(sim, chain.row, 0).y - 12 },
             ],
             color: '#7dd3fc',
             life: 0.2,
@@ -8738,7 +9461,7 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
           });
         }
       }
-      if (pr.pushbackPx && pr.pushbackPx > 0) {
+      if (pr.pushbackPx && pr.pushbackPx > 0 && !wsTarget?.immunities.knockbackImmune) {
         target.x = Math.min(CANVAS_W - 20, target.x + pr.pushbackPx);
         if (target.id === 'dj_mixer' || target.id === 'paradox_zombie') {
           target.silencedTimer = 4.0;
@@ -8774,15 +9497,16 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
             !other.isDead &&
             !other.hypnotized &&
             other.uid !== target.uid &&
-            Math.hypot(other.x - pr.x, gridToPixel(other.row, 0).y - pr.y) <= pr.aoeRadius
+            Math.hypot(other.x - pr.x, simGridToPixel(sim, other.row, 0).y - pr.y) <= pr.aoeRadius
           ) {
+            const wsOther = other.customWorkshopId ? getWorkshopZombie(other.customWorkshopId) : undefined;
             damageZombie(sim, other, splashDmg, {
               isFire: pr.isFire,
               isIce: pr.isIce,
               isElectric: pr.isElectric,
               isCloverBonus: pr.killsAwardBonus,
             });
-            if (pr.appliesSlow && other.ccImmunityTimer <= 0 && other.id !== 'zomboni' && other.id !== 'garg_frost') {
+            if (pr.appliesSlow && other.ccImmunityTimer <= 0 && !wsOther?.immunities.iceImmune && other.id !== 'zomboni' && other.id !== 'garg_frost') {
               other.slowAmount = Math.max(other.slowAmount, pr.appliesSlow);
               other.slowTimer = Math.max(other.slowTimer, 4.0);
             }
@@ -8823,12 +9547,12 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
       if (pr.bounceChainDiagonal && (pr.bouncesLeft ?? 0) > 0) {
         let bestNext: ZombieInstance | undefined;
         let bestDist = Infinity;
-        for (let br = 0; br < ROWS; br++) {
+        for (let br = 0; br < rows; br++) {
           const bucket = ROW_BUCKETS[br];
           for (let bi = 0; bi < bucket.length; bi++) {
             const o = bucket[bi];
             if (!o.isDead && !o.hypnotized && !o.underground && !pr.hitUids.includes(o.uid)) {
-              const dist = Math.hypot(o.x - pr.x, gridToPixel(o.row, 0).y - pr.y);
+              const dist = Math.hypot(o.x - pr.x, simGridToPixel(sim, o.row, 0).y - pr.y);
               if (dist <= 2.6 * CELL_W && dist < bestDist) {
                 bestDist = dist;
                 bestNext = o;
@@ -8839,7 +9563,7 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
         if (bestNext) {
           pr.bouncesLeft = (pr.bouncesLeft ?? 1) - 1;
           pr.bounceCount = (pr.bounceCount ?? 0) + 1;
-          const ny = gridToPixel(bestNext.row, 0).y - 8;
+          const ny = simGridToPixel(sim, bestNext.row, 0).y - 8;
           const dx = bestNext.x - pr.x;
           const dy = ny - pr.y;
           const d = Math.hypot(dx, dy) || 1;
@@ -8911,6 +9635,7 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
 }
 
 function stepZombies(sim: GameSimulationState, dt: number): void {
+  const { rows } = getSimGridMetrics(sim);
   for (let i = sim.zombies.length - 1; i >= 0; i--) {
     const z = sim.zombies[i];
     if (z.isDead) {
@@ -8918,6 +9643,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
       if (z.dyingTimer <= 0) sim.zombies.splice(i, 1);
       continue;
     }
+    const wsZ = z.customWorkshopId ? getWorkshopZombie(z.customWorkshopId) : undefined;
 
     if (z.hitFlashTimer > 0) z.hitFlashTimer = Math.max(0, z.hitFlashTimer - dt);
     if (z.ccImmunityTimer > 0) z.ccImmunityTimer = Math.max(0, z.ccImmunityTimer - dt);
@@ -8951,9 +9677,18 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
     // Poison ticks (ignores armor/shield; Belladonna scales up to 4 stacks at 15 DPS = 60 DPS)
     if (z.poisonTimer > 0 && z.poisonStacks > 0) {
       z.poisonTimer -= dt;
-      const tickDps = (z as ZombieInstance & { _belladonnaTagged?: boolean })._belladonnaTagged ? 15 : 14;
-      damageZombie(sim, z, tickDps * z.poisonStacks * dt, { ignoreArmor: true, ignoreShield: true });
-      if (z.isDead) continue;
+      if (!wsZ?.immunities.poisonImmune) {
+        const tickDps = (z as ZombieInstance & { _belladonnaTagged?: boolean })._belladonnaTagged ? 15 : 14;
+        damageZombie(sim, z, tickDps * z.poisonStacks * dt, { ignoreArmor: true, ignoreShield: true });
+        if (z.isDead) continue;
+      }
+    }
+    if ((z.customPoisonTimer ?? 0) > 0 && (z.customPoisonDps ?? 0) > 0) {
+      z.customPoisonTimer = Math.max(0, (z.customPoisonTimer ?? 0) - dt);
+      if (!wsZ?.immunities.poisonImmune) {
+        damageZombie(sim, z, (z.customPoisonDps ?? 0) * dt, { ignoreArmor: true, ignoreShield: true });
+        if (z.isDead) continue;
+      }
     }
 
     // Obsidian Fig / Phoenix thermal burn tick
@@ -9020,7 +9755,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
     }
 
     // Jetpack Trooper runs out of fuel by column 5
-    if (z.id === 'galactic_jetpack_trooper' && z.flyingHeight && z.x <= gridToPixel(z.row, 5).x) {
+    if (z.id === 'galactic_jetpack_trooper' && z.flyingHeight && z.x <= simGridToPixel(sim, z.row, 5).x) {
       z.flyingHeight = false;
     }
 
@@ -9034,16 +9769,16 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
     if (
       z.id === 'west_gold_prospector' &&
       !z.releasedSubUnits &&
-      z.x <= gridToPixel(z.row, 7).x &&
-      z.x >= gridToPixel(z.row, 2).x &&
+      z.x <= simGridToPixel(sim, z.row, 7).x &&
+      z.x >= simGridToPixel(sim, z.row, 2).x &&
       z.slowTimer <= 0 &&
       z.soakedTimer <= 0 &&
       z.silencedTimer <= 0
     ) {
       z.releasedSubUnits = true;
-      z.x = gridToPixel(z.row, 1).x - 20;
+      z.x = simGridToPixel(sim, z.row, 1).x - 20;
       z.baseSpeed = -20;
-      addFloatingText(sim, z.x, gridToPixel(z.row, 0).y - 28, '¡Dinamita!', '#f97316');
+      addFloatingText(sim, z.x, simGridToPixel(sim, z.row, 0).y - 28, '¡Dinamita!', '#f97316');
     }
 
     // Hypnotized zombies march rightwards and attack enemy zombies!
@@ -9094,7 +9829,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
       z.yOffset = -Math.sin(t * Math.PI) * 110;
       if (z.airborneTimer <= 0) {
         z.yOffset = 0;
-        spawnParticles(sim, z.x, gridToPixel(z.row, 0).y, '#a3e635', 6, 55);
+        spawnParticles(sim, z.x, simGridToPixel(sim, z.row, 0).y, '#a3e635', 6, 55);
       }
       continue;
     }
@@ -9119,23 +9854,26 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
     // Paraglider arrival
     if (z.paragliding) {
       const landCol = sim.activeWeather === 'wind_gust' ? 4 : 5;
-      const landX = gridToPixel(z.row, z.id === 'garg_sky' ? 6 : landCol).x;
+      const landX = simGridToPixel(sim, z.row, z.id === 'garg_sky' ? 6 : landCol).x;
       z.x -= 36 * dt;
       if (z.x <= landX) z.paragliding = false;
       continue;
     }
 
-    // Surveyor miner & Drill miner digging underground to col 0..1, then surfacing rightwards
-    if ((z.id === 'surveyor_miner' || z.id === 'drill_miner_zombie') && z.underground) {
+    // Surveyor miner, Drill miner & Workshop underground digging to col 0..1, then surfacing rightwards
+    if ((z.id === 'surveyor_miner' || z.id === 'drill_miner_zombie' || wsZ?.mobility === 'underground') && z.underground) {
       if (z.id === 'drill_miner_zombie') {
-        const curCell = pixelToGrid(z.x, gridToPixel(z.row, 0).y);
+        const curCell = simPixelToGrid(sim, z.x, simGridToPixel(sim, z.row, 0).y);
         const gp = curCell ? sim.grid[z.row][curCell.col].inner : null;
-        if (gp && PLANTS_DB[gp.id].isGround) {
+        if (gp && resolvePlantDef(gp.id).isGround) {
           damagePlant(sim, z.row, curCell!.col, 9999);
         }
       }
       z.x -= z.baseSpeed * dt;
-      const emergeX = z.id === 'drill_miner_zombie' ? gridToPixel(z.row, 1).x : GRID_ORIGIN_X + 35;
+      const emergeX =
+        z.id === 'drill_miner_zombie' || wsZ?.mobility === 'underground'
+          ? simGridToPixel(sim, z.row, 1).x
+          : GRID_ORIGIN_X + 35;
       if (z.x <= emergeX) {
         z.underground = false;
         if (z.x >= GRID_ORIGIN_X) {
@@ -9149,14 +9887,21 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
     if (z.id === 'falconer_zombie' && !z.releasedSubUnits && z.x <= CANVAS_W - 60) {
       z.releasedSubUnits = true;
       spawnZombie(sim, 'zombie_falcon', Math.max(0, z.row - 1), z.x - 16);
-      spawnZombie(sim, 'zombie_falcon', Math.min(ROWS - 1, z.row + 1), z.x - 16);
+      spawnZombie(sim, 'zombie_falcon', Math.min(rows - 1, z.row + 1), z.x - 16);
     }
 
-    // Field Medic / Totem Shaman (+45 HP/s 3x3) & Armored Welder / Riveter Worker (+80 armor/s 3x3)
+    // Field Medic / Totem Shaman (+45 HP/s 3x3), Workshop heal_allies (+40 HP/s), & Armored Welder / Riveter Worker (+80 armor/s 3x3)
     if ((z.id === 'field_medic_zombie' || z.id === 'lost_totem_shaman') && z.silencedTimer <= 0) {
       for (const ally of sim.zombies) {
         if (!ally.isDead && Math.abs(ally.row - z.row) <= 1 && Math.abs(ally.x - z.x) <= 1.5 * CELL_W) {
           ally.hp = Math.min(ally.maxHp, ally.hp + 45 * dt);
+        }
+      }
+    }
+    if (wsZ?.support === 'heal_allies' && z.silencedTimer <= 0) {
+      for (const ally of sim.zombies) {
+        if (!ally.isDead && Math.abs(ally.row - z.row) <= 1 && Math.abs(ally.x - z.x) <= 1.5 * CELL_W) {
+          ally.hp = Math.min(ally.maxHp, ally.hp + 40 * dt);
         }
       }
     }
@@ -9170,12 +9915,12 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
 
     // Scanner Drone / Future Scanner Drone reveals hidden plants & disrupts nearby producers
     if ((z.id === 'scanner_drone_zombie' || z.id === 'future_scanner_drone_w') && z.silencedTimer <= 0) {
-      for (let rr = Math.max(0, z.row - 1); rr <= Math.min(ROWS - 1, z.row + 1); rr++) {
+      for (let rr = Math.max(0, z.row - 1); rr <= Math.min(rows - 1, z.row + 1); rr++) {
         for (let cc = 0; cc < COLS; cc++) {
           const pl = sim.grid[rr][cc].inner;
-          if (pl && Math.abs(gridToPixel(rr, cc).x - z.x) <= 1.8 * CELL_W) {
+          if (pl && Math.abs(simGridToPixel(sim, rr, cc).x - z.x) <= 1.8 * CELL_W) {
             pl.hidden = false;
-            if (z.id === 'future_scanner_drone_w' && PLANTS_DB[pl.id].role.toLowerCase().includes('sol')) {
+            if (z.id === 'future_scanner_drone_w' && resolvePlantDef(pl.id).role.toLowerCase().includes('sol')) {
               pl.chillTimer = Math.max(pl.chillTimer, 1.0);
             }
           }
@@ -9183,9 +9928,9 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
       }
     }
 
-    // Sun Hunter steals uncollected sun orbs within 1.2 tiles (+15% speed/damage per sun)
-    if (z.id === 'sun_hunter_zombie' && z.silencedTimer <= 0) {
-      const zyPx = gridToPixel(z.row, 0).y;
+    // Sun Hunter & Workshop steal_sun steals uncollected sun orbs within 1.2 tiles (+15% speed/damage per sun)
+    if ((z.id === 'sun_hunter_zombie' || wsZ?.offense === 'steal_sun') && z.silencedTimer <= 0) {
+      const zyPx = simGridToPixel(sim, z.row, 0).y;
       for (const orb of sim.suns) {
         if (!orb.collected && Math.hypot(orb.x - z.x, orb.y - zyPx) <= 1.2 * CELL_W) {
           orb.collected = true;
@@ -9198,7 +9943,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
     // Abyssal diver resurfacing near plant
     if (z.submerged) {
       const aheadPlant = findNearestPlantToX(sim, z.row, z.x, 102);
-      if (aheadPlant || z.x <= gridToPixel(z.row, 6).x) {
+      if (aheadPlant || z.x <= simGridToPixel(sim, z.row, 6).x) {
         z.submerged = false;
       }
     }
@@ -9215,7 +9960,39 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
     if (z.silencedTimer <= 0) {
       z.abilityTimer -= dt;
       if (z.abilityTimer <= 0) {
-        if (z.id === 'dj_mixer') {
+        if (wsZ) {
+          if (wsZ.offense === 'ranged_shot') {
+            z.abilityTimer = 4.5;
+            sim.projectiles.push(
+              makeProj(sim, 'cyber_laser', z.row, z.x - 20, simGridToPixel(sim, z.row, 0).y - 12, -480, 0, Math.max(25, Math.round(z.eatDps * 0.45)), {
+                fromZombie: true,
+              }),
+            );
+          } else if (wsZ.offense === 'push_plant') {
+            z.abilityTimer = 5.5;
+            const nearPl = findNearestPlantToX(sim, z.row, z.x, 2.4 * CELL_W);
+            if (nearPl && nearPl.col > 0 && !sim.grid[z.row][nearPl.col - 1].inner && !sim.grid[z.row][nearPl.col - 1].hasWater) {
+              sim.grid[z.row][nearPl.col].inner = null;
+              nearPl.col -= 1;
+              sim.grid[z.row][nearPl.col].inner = nearPl;
+            }
+          } else if (wsZ.support === 'summon_basics') {
+            z.abilityTimer = 7.5;
+            if (sim.zombies.filter((o) => !o.isDead).length < 14) {
+              spawnZombie(sim, 'basic', (z.row + 1) % rows, z.x - 20);
+            }
+          } else if (wsZ.support === 'haste_lane') {
+            z.abilityTimer = 6.5;
+            for (const ally of sim.zombies) {
+              if (!ally.isDead && ally.row === z.row) {
+                ally.slowAmount = -0.35;
+                ally.slowTimer = 3.0;
+              }
+            }
+          } else {
+            z.abilityTimer = 99;
+          }
+        } else if (z.id === 'dj_mixer') {
           z.abilityTimer = 6.0;
           for (const ally of sim.zombies) {
             if (!ally.isDead && Math.abs(ally.row - z.row) <= 1) {
@@ -9251,20 +10028,20 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
           }
         } else if (z.id === 'garg_west') {
           z.abilityTimer = 10.0;
-          const targetCell = pixelToGrid(z.x - 2 * CELL_W, gridToPixel(z.row, 0).y);
+          const targetCell = simPixelToGrid(sim, z.x - 2 * CELL_W, simGridToPixel(sim, z.row, 0).y);
           if (targetCell && getPlantAt(sim, targetCell.row, targetCell.col)) {
             damagePlant(sim, targetCell.row, targetCell.col, 250);
           }
         } else if (z.id === 'garg_future') {
           z.abilityTimer = 12.0;
           sim.projectiles.push(
-            makeProj(sim, 'laser', z.row, z.x - 20, gridToPixel(z.row, 0).y - 12, -520, 0, 150, { fromZombie: true }),
+            makeProj(sim, 'laser', z.row, z.x - 20, simGridToPixel(sim, z.row, 0).y - 12, -520, 0, 150, { fromZombie: true }),
           );
         } else if (z.id === 'garg_neon') {
           z.abilityTimer = 9.0;
           for (let c = 0; c < COLS; c++) {
             const pl = getPlantAt(sim, z.row, c);
-            if (pl && Math.abs(gridToPixel(z.row, c).x - z.x) <= 2.1 * CELL_W) {
+            if (pl && Math.abs(simGridToPixel(sim, z.row, c).x - z.x) <= 2.1 * CELL_W) {
               pl.stunTimer = Math.max(pl.stunTimer, 1.0);
             }
           }
@@ -9278,10 +10055,10 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
           }
         } else if (z.id === 'garg_steam') {
           z.abilityTimer = 9.0;
-          for (let rr = Math.max(0, z.row - 1); rr <= Math.min(ROWS - 1, z.row + 1); rr++) {
+          for (let rr = Math.max(0, z.row - 1); rr <= Math.min(rows - 1, z.row + 1); rr++) {
             for (let c = 0; c < COLS; c++) {
               const pl = getPlantAt(sim, rr, c);
-              if (pl && Math.abs(gridToPixel(rr, c).x - z.x) <= 1.5 * CELL_W) {
+              if (pl && Math.abs(simGridToPixel(sim, rr, c).x - z.x) <= 1.5 * CELL_W) {
                 pl.chillTimer = 3.0;
               }
             }
@@ -9304,7 +10081,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
             const victim = sim.grid[z.row][cc].inner;
             if (victim && victim.id !== 'infinut') {
               sim.grid[z.row][cc].inner = null;
-              addFloatingText(sim, gridToPixel(z.row, cc).x, gridToPixel(z.row, cc).y - 20, '¡Loro!', '#f97316');
+              addFloatingText(sim, simGridToPixel(sim, z.row, cc).x, simGridToPixel(sim, z.row, cc).y - 20, '¡Loro!', '#f97316');
               break;
             }
           }
@@ -9312,7 +10089,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
           z.abilityTimer = 3.5;
           for (const ally of sim.zombies) {
             if (!ally.isDead && ally.uid !== z.uid && !ally.isGargantuar && Math.abs(ally.x - z.x) <= 180) {
-              ally.row = ally.row === 0 ? 1 : ally.row === ROWS - 1 ? ROWS - 2 : ally.row + (Math.random() < 0.5 ? -1 : 1);
+              ally.row = ally.row === 0 ? 1 : ally.row === rows - 1 ? rows - 2 : ally.row + (Math.random() < 0.5 ? -1 : 1);
             }
           }
         } else if (z.id === 'knight_king_zombie') {
@@ -9337,7 +10114,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
         } else if (z.id === 'ice_hunter_zombie') {
           z.abilityTimer = 5.5;
           sim.projectiles.push(
-            makeProj(sim, 'snowball', z.row, z.x - 18, gridToPixel(z.row, 0).y - 10, -400, 0, 25, { fromZombie: true, appliesFreeze: 2.5 }),
+            makeProj(sim, 'snowball', z.row, z.x - 18, simGridToPixel(sim, z.row, 0).y - 10, -400, 0, 25, { fromZombie: true, appliesFreeze: 2.5 }),
           );
         } else if (z.id === 'breakdancer_zombie') {
           z.abilityTimer = 6.0;
@@ -9360,50 +10137,50 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
           if (nearPl) damagePlant(sim, nearPl.row, nearPl.col, 60);
         } else if (z.id === 'stoker_zombie') {
           z.abilityTimer = 7.0;
-          sim.fumeClouds.push({ kind: 'ink', x: z.x - 40, y: gridToPixel(z.row, 0).y, radius: 135, life: 4.0, maxLife: 4.0 });
+          sim.fumeClouds.push({ kind: 'ink', x: z.x - 40, y: simGridToPixel(sim, z.row, 0).y, radius: 135, life: 4.0, maxLife: 4.0 });
         } else if (z.id === 'confetti_cannon_zombie') {
           z.abilityTimer = 6.5;
           sim.projectiles.push(
-            makeProj(sim, 'confetti', z.row, z.x - 18, gridToPixel(z.row, 0).y - 12, -430, 0, 30, { fromZombie: true, appliesStun: 1.5 }),
+            makeProj(sim, 'confetti', z.row, z.x - 18, simGridToPixel(sim, z.row, 0).y - 12, -430, 0, 30, { fromZombie: true, appliesStun: 1.5 }),
           );
         } else if (z.id === 'juggler_zombie') {
           z.abilityTimer = 4.5;
           sim.projectiles.push(
-            makeProj(sim, 'bowling_pin', z.row, z.x - 18, gridToPixel(z.row, 0).y - 14, -440, 0, 40, { fromZombie: true }),
+            makeProj(sim, 'bowling_pin', z.row, z.x - 18, simGridToPixel(sim, z.row, 0).y - 14, -440, 0, 40, { fromZombie: true }),
           );
         } else if (z.id === 'royal_crossbowman') {
           z.abilityTimer = 4.5;
           sim.projectiles.push(
-            makeProj(sim, 'crossbow_bolt', z.row, z.x - 20, gridToPixel(z.row, 0).y - 12, -500, 0, 35, { fromZombie: true }),
+            makeProj(sim, 'crossbow_bolt', z.row, z.x - 20, simGridToPixel(sim, z.row, 0).y - 12, -500, 0, 35, { fromZombie: true }),
           );
         } else if (z.id === 'net_gladiator') {
           z.abilityTimer = 6.5;
           sim.projectiles.push(
-            makeProj(sim, 'gladiator_net', z.row, z.x - 18, gridToPixel(z.row, 0).y - 12, -460, 0, 0, { fromZombie: true }),
+            makeProj(sim, 'gladiator_net', z.row, z.x - 18, simGridToPixel(sim, z.row, 0).y - 12, -460, 0, 0, { fromZombie: true }),
           );
         } else if (z.id === 'seismic_sumo') {
           z.abilityTimer = 4.0;
-          for (let rr = Math.max(0, z.row - 1); rr <= Math.min(ROWS - 1, z.row + 1); rr++) {
+          for (let rr = Math.max(0, z.row - 1); rr <= Math.min(rows - 1, z.row + 1); rr++) {
             for (let cc = 0; cc < COLS; cc++) {
               const pl = getPlantAt(sim, rr, cc);
-              if (pl && Math.abs(gridToPixel(rr, cc).x - z.x) <= 1.6 * CELL_W) {
+              if (pl && Math.abs(simGridToPixel(sim, rr, cc).x - z.x) <= 1.6 * CELL_W) {
                 pl.stunTimer = Math.max(pl.stunTimer, 1.5);
               }
             }
           }
-          sim.fumeClouds.push({ kind: 'thyme', x: z.x, y: gridToPixel(z.row, 0).y, radius: 130, life: 0.3, maxLife: 0.3 });
+          sim.fumeClouds.push({ kind: 'thyme', x: z.x, y: simGridToPixel(sim, z.row, 0).y, radius: 130, life: 0.3, maxLife: 0.3 });
         } else if (z.id === 'shaolin_monk_zombie' || z.id === 'kungfu_staff_monk') {
           z.abilityTimer = 5.0;
           z.staffSpinTimer = 2.2;
         } else if (z.id === 'firework_jester') {
           z.abilityTimer = 6.0;
           sim.projectiles.push(
-            makeProj(sim, 'jester_rocket', z.row, z.x - 20, gridToPixel(z.row, 0).y - 14, -470, 0, 180, { fromZombie: true }),
+            makeProj(sim, 'jester_rocket', z.row, z.x - 20, simGridToPixel(sim, z.row, 0).y - 14, -470, 0, 180, { fromZombie: true }),
           );
         } else if (z.id === 'cyber_titan_zombie' || z.id === 'future_mech_exosuit' || z.id === 'galactic_alien_invader') {
           z.abilityTimer = 6.5;
           sim.projectiles.push(
-            makeProj(sim, 'cyber_laser', z.row, z.x - 24, gridToPixel(z.row, 0).y - 12, -520, 0, z.id === 'cyber_titan_zombie' ? 120 : 65, {
+            makeProj(sim, 'cyber_laser', z.row, z.x - 24, simGridToPixel(sim, z.row, 0).y - 12, -520, 0, z.id === 'cyber_titan_zombie' ? 120 : 65, {
               fromZombie: true,
               piercing: z.id === 'cyber_titan_zombie',
               pierceLeft: 2,
@@ -9435,7 +10212,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
         } else if (z.id === 'frost_mammoth_hunter' || z.id === 'holiday_snowman') {
           z.abilityTimer = 5.5;
           sim.projectiles.push(
-            makeProj(sim, 'snowball', z.row, z.x - 18, gridToPixel(z.row, 0).y - 10, -400, 0, 25, {
+            makeProj(sim, 'snowball', z.row, z.x - 18, simGridToPixel(sim, z.row, 0).y - 10, -400, 0, 25, {
               fromZombie: true,
               appliesFreeze: 2.0,
             }),
@@ -9450,10 +10227,10 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
           z.id === 'steam_coal_machinist'
         ) {
           z.abilityTimer = 6.0;
-          for (let rr = Math.max(0, z.row - 1); rr <= Math.min(ROWS - 1, z.row + 1); rr++) {
+          for (let rr = Math.max(0, z.row - 1); rr <= Math.min(rows - 1, z.row + 1); rr++) {
             for (let cc = 0; cc < COLS; cc++) {
               const pl = getPlantAt(sim, rr, cc);
-              if (pl && Math.abs(gridToPixel(rr, cc).x - z.x) <= 2.0 * CELL_W) {
+              if (pl && Math.abs(simGridToPixel(sim, rr, cc).x - z.x) <= 2.0 * CELL_W) {
                 if (z.id === 'neon_dj_speaker' || z.id === 'market_lion_guardian') {
                   pl.stunTimer = Math.max(pl.stunTimer, 1.3);
                 } else {
@@ -9495,13 +10272,13 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
         } else if (z.id === 'kungfu_gong_master' || z.id === 'modernexp_drone_tech') {
           z.abilityTimer = 8.0;
           if (sim.zombies.filter((o) => !o.isDead).length < 12) {
-            const altRow = (z.row + 1) % ROWS;
+            const altRow = (z.row + 1) % rows;
             spawnZombie(sim, z.id === 'modernexp_drone_tech' ? 'zombie_wasp' : 'basic', altRow, z.x - 20);
           }
         } else if (z.id === 'carnival_strongman' || z.id === 'medieval_royal_crossbow' || z.id === 'sky_airship_gunner') {
           z.abilityTimer = 5.0;
           sim.projectiles.push(
-            makeProj(sim, 'crossbow_bolt', z.row, z.x - 20, gridToPixel(z.row, 0).y - 12, -470, 0, 50, { fromZombie: true }),
+            makeProj(sim, 'crossbow_bolt', z.row, z.x - 20, simGridToPixel(sim, z.row, 0).y - 12, -470, 0, 50, { fromZombie: true }),
           );
         } else if (z.id === 'underwater_trident_triton' || z.id === 'circus_beast_tamer' || z.id === 'renaissance_halberd_guard') {
           z.abilityTimer = 4.0;
@@ -9511,11 +10288,11 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
           z.abilityTimer = 6.5;
           const nearPl = findNearestPlantToX(sim, z.row, z.x, 2.2 * CELL_W);
           if (nearPl) {
-            if (!PLANTS_DB[nearPl.id].isTall && nearPl.id !== 'infinut' && nearPl.id !== 'iron_oak' && nearPl.col > 0 && !sim.grid[z.row][nearPl.col - 1].inner && !sim.grid[z.row][nearPl.col - 1].hasWater) {
+            if (!resolvePlantDef(nearPl.id).isTall && nearPl.id !== 'infinut' && nearPl.id !== 'iron_oak' && nearPl.col > 0 && !sim.grid[z.row][nearPl.col - 1].inner && !sim.grid[z.row][nearPl.col - 1].hasWater) {
               sim.grid[z.row][nearPl.col].inner = null;
               nearPl.col -= 1;
               sim.grid[z.row][nearPl.col].inner = nearPl;
-              addFloatingText(sim, gridToPixel(z.row, nearPl.col).x, gridToPixel(z.row, 0).y - 24, '¡Marejada!', '#38bdf8');
+              addFloatingText(sim, simGridToPixel(sim, z.row, nearPl.col).x, simGridToPixel(sim, z.row, 0).y - 24, '¡Marejada!', '#38bdf8');
             } else {
               damagePlant(sim, nearPl.row, nearPl.col, 90);
             }
@@ -9534,8 +10311,8 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
             // Phase Summon: Era Troops from the world's own roster!
             const aliveCount = sim.zombies.filter((o) => !o.isDead && !o.isZomboss).length;
             if (aliveCount < 11) {
-              const r1 = (z.row + 1) % ROWS;
-              const r2 = (z.row + 4) % ROWS;
+              const r1 = (z.row + 1) % rows;
+              const r2 = (z.row + 4) % rows;
               const eraPool: EnemyId[] = worldDef
                 ? [worldDef.worldSpecialId, ...worldDef.worldZombieIds]
                 : ['buckethead', 'obsidian_knight'];
@@ -9548,17 +10325,17 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
               if (phase === 3) {
                 spawnZombie(sim, 'conehead', z.row, z.x - 30);
               }
-              addFloatingText(sim, z.x, gridToPixel(z.row, 0).y - 54, `¡${ALL_ENEMIES_DB[z.id].name} invoca tropas!`, '#ef4444');
+              addFloatingText(sim, z.x, simGridToPixel(sim, z.row, 0).y - 54, `¡${resolveEnemyDef(z.id).name} invoca tropas!`, '#ef4444');
             }
           } else if (actionIdx === 2) {
             // Phase Barrage: Multi-lane Zombot projectiles
-            const targetRows = phase === 3 ? [z.row, (z.row + 1) % ROWS, (z.row + 3) % ROWS] : [z.row, (z.row + 2) % ROWS];
+            const targetRows = phase === 3 ? [z.row, (z.row + 1) % rows, (z.row + 3) % rows] : [z.row, (z.row + 2) % rows];
             const isFrostBoss =
               z.id === 'zombot_frost' || z.id === 'zombot_snowspring' || z.id === 'zombot_holiday';
             const projKind = isFrostBoss ? 'snowball' : 'cyber_laser';
             for (const tr of targetRows) {
               sim.projectiles.push(
-                makeProj(sim, projKind, tr, z.x - 30, gridToPixel(tr, 0).y - 12, -520, 0, phase === 3 ? 250 : 190, {
+                makeProj(sim, projKind, tr, z.x - 30, simGridToPixel(sim, tr, 0).y - 12, -520, 0, phase === 3 ? 250 : 190, {
                   fromZombie: true,
                   piercing: !isFrostBoss,
                   pierceLeft: 2,
@@ -9569,7 +10346,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
             soundEngine.playZap();
           } else {
             // Phase Maneuver: Shift lane & deploy themed hazard
-            z.row = (z.row + 1 + Math.floor(Math.random() * 3)) % ROWS;
+            z.row = (z.row + 1 + Math.floor(Math.random() * 3)) % rows;
             const cHazard = Math.max(3, Math.min(COLS - 2, 4 + (z.boxerHitCount % 3)));
             if (!sim.grid[z.row][cHazard].hazard) {
               const hazardKind =
@@ -9595,7 +10372,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
     }
 
     // Portal Bearer spawns 2 basics upon reaching col 6
-    if (z.id === 'portal_bearer_zombie' && !z.releasedSubUnits && z.x <= gridToPixel(z.row, 5).x && z.silencedTimer <= 0) {
+    if (z.id === 'portal_bearer_zombie' && !z.releasedSubUnits && z.x <= simGridToPixel(sim, z.row, 5).x && z.silencedTimer <= 0) {
       z.releasedSubUnits = true;
       spawnZombie(sim, 'basic', z.row, z.x - 24);
       spawnZombie(sim, 'basic', z.row, z.x + 24);
@@ -9603,7 +10380,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
 
     // Blizzard Zombie continuous cold aura
     if (z.id === 'blizzard_zombie' && z.silencedTimer <= 0) {
-      for (let rr = Math.max(0, z.row - 1); rr <= Math.min(ROWS - 1, z.row + 1); rr++) {
+      for (let rr = Math.max(0, z.row - 1); rr <= Math.min(rows - 1, z.row + 1); rr++) {
         for (let cc = 0; cc < COLS; cc++) {
           const pl = getPlantAt(sim, rr, cc);
           if (
@@ -9614,7 +10391,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
             pl.id !== 'flamethrower_chili' &&
             pl.id !== 'ember_poppy' &&
             pl.id !== 'twin_chili_shooter' &&
-            Math.abs(gridToPixel(rr, cc).x - z.x) <= 1.4 * CELL_W
+            Math.abs(simGridToPixel(sim, rr, cc).x - z.x) <= 1.4 * CELL_W
           ) {
             pl.chillTimer = Math.max(pl.chillTimer, 0.5);
           }
@@ -9648,12 +10425,12 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
       }
       z.smashCooldownTimer = 1.4;
       if ((z.tearBlindTimer ?? 0) > 0 && Math.random() < 0.5) {
-        addFloatingText(sim, z.x, gridToPixel(z.row, 0).y - 36, '¡Fallo!', '#e2e8f0');
+        addFloatingText(sim, z.x, simGridToPixel(sim, z.row, 0).y - 36, '¡Fallo!', '#e2e8f0');
         return;
       }
       sim.cameraShakeTimer = 0.22;
       sim.cameraShakeIntensity = 6;
-      const zyImpact = gridToPixel(z.row, 0).y;
+      const zyImpact = simGridToPixel(sim, z.row, 0).y;
       spawnParticles(sim, z.x - 36, zyImpact + 8, '#d6d3d1', 12, 130);
       spawnParticles(sim, z.x - 36, zyImpact + 8, '#78716c', 8, 95);
       soundEngine.playSmash();
@@ -9662,7 +10439,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
 
     // Check Infinut Column Shield blocking
     const blockingShield = sim.infinutShields.find(
-      (s) => s.hp > 0 && Math.abs(gridToPixel(z.row, s.col).x - z.x) <= (z.isGargantuar ? gargRangePx : 28),
+      (s) => s.hp > 0 && Math.abs(simGridToPixel(sim, z.row, s.col).x - z.x) <= (z.isGargantuar ? gargRangePx : 28),
     );
     if (blockingShield) {
       if (z.isGargantuar) {
@@ -9688,7 +10465,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
 
     // Check Mirage Wall blocking
     const mirage = sim.mirageWalls.find(
-      (m) => m.row === z.row && m.hp > 0 && Math.abs(gridToPixel(m.row, m.col).x - z.x) <= (z.isGargantuar ? gargRangePx : 28),
+      (m) => m.row === z.row && m.hp > 0 && Math.abs(simGridToPixel(sim, m.row, m.col).x - z.x) <= (z.isGargantuar ? gargRangePx : 28),
     );
     if (mirage) {
       if (z.isGargantuar) {
@@ -9710,7 +10487,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
     }
 
     // Check Holly Berry mini-wall hazard blocking
-    const zCell = pixelToGrid(z.x, gridToPixel(z.row, 0).y);
+    const zCell = simPixelToGrid(sim, z.x, simGridToPixel(sim, z.row, 0).y);
     const hollyWallHazard = zCell ? sim.grid[z.row][zCell.col].hazard : null;
     if (hollyWallHazard && hollyWallHazard.kind === 'holly_berry_wall' && !isAirborneZombie(z)) {
       if (z.isGargantuar) {
@@ -9739,7 +10516,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
       for (let cc = COLS - 1; cc >= 0; cc--) {
         const cand = getPlantAt(sim, z.row, cc);
         if (!cand || cand.hidden || cand.rushing || cand.foldedTimer > 0) continue;
-        const candX = gridToPixel(cand.row, cand.col).x;
+        const candX = simGridToPixel(sim, cand.row, cand.col).x;
         const dist = z.x - candX;
         if (dist >= -18 && dist <= gargRangePx && dist < bestDist) {
           bestDist = dist;
@@ -9749,14 +10526,15 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
     }
     let ghostLit = false;
     if (blockingPlant && z.id === 'ghost_lantern_zombie') {
-      for (let rr = Math.max(0, z.row - 1); rr <= Math.min(ROWS - 1, z.row + 1); rr++) {
+      for (let rr = Math.max(0, z.row - 1); rr <= Math.min(rows - 1, z.row + 1); rr++) {
         for (let cc = Math.max(0, blockingPlant.col - 1); cc <= Math.min(COLS - 1, blockingPlant.col + 1); cc++) {
           const lid = sim.grid[rr][cc].inner?.id;
           if (lid === 'lantern_berry' || lid === 'luminous_mycelium') ghostLit = true;
         }
       }
     }
-    const blockingPx = blockingPlant ? gridToPixel(blockingPlant.row, blockingPlant.col) : null;
+    const blockingPx = blockingPlant ? simGridToPixel(sim, blockingPlant.row, blockingPlant.col) : null;
+    const blockingDef = blockingPlant ? resolvePlantDef(blockingPlant.id) : null;
     const isCelerystalkerFrontZone =
       blockingPlant && blockingPx
         ? blockingPlant.id !== 'celerystalker' ||
@@ -9764,23 +10542,24 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
         : true;
     const canInteractPlant =
       blockingPlant &&
+      blockingDef &&
       !blockingPlant.hidden &&
       !blockingPlant.rushing &&
       !(blockingPlant.id === 'spiky_pinecone' && blockingPlant.rolling) &&
       isCelerystalkerFrontZone &&
       blockingPlant.foldedTimer <= 0 &&
-      !(z.id === 'termite_zombie' && PLANTS_DB[blockingPlant.id].isGround) &&
+      !(z.id === 'termite_zombie' && blockingDef.isGround) &&
       !(
         (z.id === 'zombie_wasp' ||
           z.id === 'jet_aviator_zombie' ||
           z.id === 'zombie_falcon' ||
           z.id === 'scanner_drone_zombie' ||
           z.flyingHeight) &&
-        !PLANTS_DB[blockingPlant.id].isTall
+        !blockingDef.isTall
       ) &&
       !(z.id === 'ghost_lantern_zombie' && !ghostLit) &&
       !(
-        PLANTS_DB[blockingPlant.id].isGround &&
+        blockingDef.isGround &&
         blockingPlant.id !== 'celerystalker' &&
         !z.isGargantuar &&
         z.id !== 'zomboni' &&
@@ -9801,14 +10580,19 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
       sim.grid[z.row][zCell.col].hazard = { kind: 'bridge', hp: 999, maxHp: 999, timer: 999 };
     }
 
-    if (canInteractPlant && blockingPlant) {
+    if (canInteractPlant && blockingPlant && blockingDef) {
+      // Workshop instant_crush offense
+      if (wsZ?.offense === 'instant_crush') {
+        damagePlant(sim, z.row, blockingPlant.col, 9999);
+        continue;
+      }
       // Parkour Wall Runner shifts lane when hitting tall wall
-      if (z.id === 'parkour_wall_runner' && PLANTS_DB[blockingPlant.id].isTall) {
-        z.row = z.row === 0 ? 1 : z.row === ROWS - 1 ? ROWS - 2 : z.row + (Math.random() < 0.5 ? -1 : 1);
+      if (z.id === 'parkour_wall_runner' && blockingDef.isTall) {
+        z.row = z.row === 0 ? 1 : z.row === rows - 1 ? rows - 2 : z.row + (Math.random() < 0.5 ? -1 : 1);
         continue;
       }
       // Snowspring Winter Gardener digs up ground traps instantly
-      if (z.id === 'snowspring_winter_gardener' && PLANTS_DB[blockingPlant.id].isGround) {
+      if (z.id === 'snowspring_winter_gardener' && blockingDef.isGround) {
         damagePlant(sim, z.row, blockingPlant.col, 9999);
         continue;
       }
@@ -9820,7 +10604,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
         } else {
           z.jumpsLeft = Math.max(0, (z.jumpsLeft ?? 1) - 1);
         }
-        if (!PLANTS_DB[blockingPlant.id].isTall) {
+        if (!blockingDef.isTall) {
           z.vaultingTimer = 0.55;
           z.vaultStartX = z.x;
           z.vaultTargetX =
@@ -9840,7 +10624,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
         z.allStarCharged = false;
         z.baseSpeed = 22;
         damagePlant(sim, z.row, blockingPlant.col, 240);
-        spawnParticles(sim, z.x, gridToPixel(z.row, 0).y, '#f97316', 10, 95);
+        spawnParticles(sim, z.x, simGridToPixel(sim, z.row, 0).y, '#f97316', 10, 95);
         continue;
       }
       if (z.id === 'torpedo_diver' && !z.releasedSubUnits) {
@@ -9855,7 +10639,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
       }
 
       // Pirate Barrel Zombie crushes ground plants with barrel, popped by spikeweed/spikerock
-      if (z.id === 'pirate_barrel_zombie' && z.armorHp > 0 && PLANTS_DB[blockingPlant.id].isGround) {
+      if (z.id === 'pirate_barrel_zombie' && z.armorHp > 0 && blockingDef.isGround) {
         if (blockingPlant.id === 'spikeweed' || blockingPlant.id === 'spikerock') {
           damageZombie(sim, z, 450, { ignoreShield: true });
         }
@@ -9877,7 +10661,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
       }
 
       // Excavator Zombie tosses non-tall plant 2 cols back
-      if (z.id === 'excavator_zombie' && !PLANTS_DB[blockingPlant.id].isTall) {
+      if (z.id === 'excavator_zombie' && !blockingDef.isTall) {
         const destCol = blockingPlant.col - 2;
         if (destCol >= 0 && !sim.grid[blockingPlant.row][destCol].inner) {
           sim.grid[blockingPlant.row][blockingPlant.col].inner = null;
@@ -9900,7 +10684,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
           if (blockingPlant.spikerockHits <= 0) {
             damagePlant(sim, z.row, blockingPlant.col, 99999);
           }
-        } else if (z.id === 'holiday_festive_sleigh' && PLANTS_DB[blockingPlant.id].isTall) {
+        } else if (z.id === 'holiday_festive_sleigh' && blockingDef.isTall) {
           // Festive sleigh stops on tall walls and loses vehicle
           damagePlant(sim, z.row, blockingPlant.col, 300);
           z.baseSpeed = 20;
@@ -9921,7 +10705,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
           }
           continue;
         }
-        if (PLANTS_DB[blockingPlant.id].isTall) {
+        if (blockingDef.isTall) {
           z.x = Math.min(CANVAS_W - 20, z.x + 153);
           damageZombie(sim, z, 200, { ignoreShield: true });
           continue;
@@ -9936,7 +10720,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
           z.x = Math.min(CANVAS_W - 20, z.x + 3 * CELL_W);
         }
         z.stunTimer = Math.max(z.stunTimer, 0.6);
-        addFloatingText(sim, blockingPx ? blockingPx.x : z.x, gridToPixel(z.row, 0).y - 26, '¡Acelga!', '#4ade80');
+        addFloatingText(sim, blockingPx ? blockingPx.x : z.x, simGridToPixel(sim, z.row, 0).y - 26, '¡Acelga!', '#4ade80');
         continue;
       }
 
@@ -9946,7 +10730,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
         blockingPlant.rushX = blockingPx ? blockingPx.x : z.x;
         blockingPlant.rushedHitUids = [z.uid];
         damageZombie(sim, z, 300, { ignoreShield: true });
-        addFloatingText(sim, z.x, gridToPixel(z.row, 0).y - 26, '¡CHOMP!', '#84cc16');
+        addFloatingText(sim, z.x, simGridToPixel(sim, z.row, 0).y - 26, '¡CHOMP!', '#84cc16');
         continue;
       }
 
@@ -9957,7 +10741,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
           z.sunSuperInfected = true;
         }
         sim.grid[blockingPlant.row][blockingPlant.col].inner = null;
-        addFloatingText(sim, z.x, gridToPixel(z.row, 0).y - 28, '¡Frijol Solar!', '#fde047');
+        addFloatingText(sim, z.x, simGridToPixel(sim, z.row, 0).y - 28, '¡Frijol Solar!', '#fde047');
         continue;
       }
 
@@ -9974,14 +10758,14 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
             z.isDead = true;
             z.dyingTimer = 0.01;
           }
-          addFloatingText(sim, z.x, gridToPixel(z.row, 0).y - 30, '¡Zombistein Aliado!', '#f472b6');
+          addFloatingText(sim, z.x, simGridToPixel(sim, z.row, 0).y - 30, '¡Zombistein Aliado!', '#f472b6');
         } else {
           z.hypnotized = true;
           z.hp = z.maxHp;
           z.sleepTimer = 0;
           z.freezeTimer = 0;
           z.confusedTimer = 0;
-          addFloatingText(sim, z.x, gridToPixel(z.row, 0).y - 28, '¡Hipnoseta!', '#f472b6');
+          addFloatingText(sim, z.x, simGridToPixel(sim, z.row, 0).y - 28, '¡Hipnoseta!', '#f472b6');
         }
         soundEngine.playWarp();
         continue;
@@ -9996,7 +10780,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
         } else {
           damageZombie(sim, z, 1200, { ignoreArmor: true, ignoreShield: true });
         }
-        addFloatingText(sim, z.x, gridToPixel(z.row, 0).y - 26, '¡Emboscada Sombría!', '#c084fc');
+        addFloatingText(sim, z.x, simGridToPixel(sim, z.row, 0).y - 26, '¡Emboscada Sombría!', '#c084fc');
         continue;
       }
 
@@ -10014,7 +10798,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
         if (z.boxerPunchTimer <= 0) {
           z.boxerPunchTimer = 1.05;
           if ((z.tearBlindTimer ?? 0) > 0 && Math.random() < 0.5) {
-            addFloatingText(sim, z.x, gridToPixel(z.row, 0).y - 26, '¡Fallo!', '#e2e8f0');
+            addFloatingText(sim, z.x, simGridToPixel(sim, z.row, 0).y - 26, '¡Fallo!', '#e2e8f0');
           } else {
             z.boxerHitCount += 1;
             const isUppercut = z.boxerHitCount % 3 === 0;
@@ -10073,9 +10857,9 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
       const blindMult = (z.tearBlindTimer ?? 0) > 0 ? 0.5 : 1.0;
       const isHeavyMelee =
         (z.id === 'dark_axe_executioner' || z.id === 'heian_armored_samurai' || z.id === 'medieval_black_knight') &&
-        !PLANTS_DB[blockingPlant.id].isTall;
+        !blockingDef.isTall;
       const dmg =
-        ((z.id === 'termite_zombie' && PLANTS_DB[blockingPlant.id].isTall
+        ((z.id === 'termite_zombie' && blockingDef.isTall
           ? 160
           : isHeavyMelee
           ? z.eatDps * 1.65
@@ -10149,19 +10933,19 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
       z.slowAmount < 0
         ? z.slowAmount + sapSlow + inkSlow + mistSlow
         : Math.min(0.75, Math.max(z.slowAmount, sapSlow, mistSlow) + inkSlow);
-    let speed = z.baseSpeed * (1 - effectiveMoveSlow) * (1 + (z.stolenSunCount ?? 0) * 0.15);
+    let speed = z.baseSpeed * (1 - effectiveMoveSlow) * (1 + (z.stolenSunCount ?? 0) * 0.15) * (sim.zombieSpeedMult ?? 1);
     if (z.id === 'modern_traffic_worker') {
       const greenLight = Math.floor(sim.battleTime / 4) % 2 === 1;
       speed = greenLight ? 36 : 12;
     }
     if (z.id === 'garg_desert' && sim.activeWeather === 'sandstorm') speed = 21;
     if (z.id === 'garg_beach' && zCell && sim.grid[z.row][zCell.col].hasWater) speed = 18;
-    if (z.id === 'dj_mixer' && z.x <= gridToPixel(z.row, 5).x) speed = 0;
-    if (z.id === 'wizard_zombie' && z.x <= gridToPixel(z.row, 6).x) speed = 0;
-    if (z.id === 'fisherman_zombie' && z.x <= gridToPixel(z.row, 6).x) speed = 0;
-    if ((z.id === 'royal_crossbowman' || z.id === 'medieval_royal_crossbow') && z.x <= gridToPixel(z.row, 7).x) speed = 0;
-    if (z.id === 'firework_jester' && z.x <= gridToPixel(z.row, 7).x) speed = 0;
-    if (z.isZomboss && z.x <= gridToPixel(z.row, 7).x) speed = 0;
+    if (z.id === 'dj_mixer' && z.x <= simGridToPixel(sim, z.row, 5).x) speed = 0;
+    if (z.id === 'wizard_zombie' && z.x <= simGridToPixel(sim, z.row, 6).x) speed = 0;
+    if (z.id === 'fisherman_zombie' && z.x <= simGridToPixel(sim, z.row, 6).x) speed = 0;
+    if ((z.id === 'royal_crossbowman' || z.id === 'medieval_royal_crossbow') && z.x <= simGridToPixel(sim, z.row, 7).x) speed = 0;
+    if (z.id === 'firework_jester' && z.x <= simGridToPixel(sim, z.row, 7).x) speed = 0;
+    if (z.isZomboss && z.x <= simGridToPixel(sim, z.row, 7).x) speed = 0;
     if (
       sim.zombies.some(
         (a) =>

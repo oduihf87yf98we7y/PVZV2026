@@ -13,6 +13,7 @@ export interface AppSettings {
   quality: VisualQuality;
   screenShake: boolean;
   showHealthAndDamage: boolean;
+  debugMode: boolean;
   defaultSpeed: 1 | 1.5;
 }
 
@@ -23,6 +24,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   quality: 'ultra',
   screenShake: true,
   showHealthAndDamage: true,
+  debugMode: false,
   defaultSpeed: 1,
 };
 
@@ -51,6 +53,7 @@ export function sanitizeSettings(raw: unknown): AppSettings {
       typeof obj.showHealthAndDamage === 'boolean'
         ? obj.showHealthAndDamage
         : DEFAULT_SETTINGS.showHealthAndDamage,
+    debugMode: typeof obj.debugMode === 'boolean' ? obj.debugMode : DEFAULT_SETTINGS.debugMode,
     defaultSpeed: speed === 1.5 ? 1.5 : 1,
   };
 }

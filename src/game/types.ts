@@ -759,6 +759,7 @@ export interface WaveSpawnEntry {
   row?: number;
   isFlag?: boolean;
   dropsPlantFood?: boolean;
+  ambushMidBoard?: boolean;
 }
 
 export type LevelMode =
@@ -1016,6 +1017,11 @@ export interface ZombieInstance {
   pinnedTimer?: number; // mandrake_root immobilized root trap
   acidSlowTimer?: number; // acid_pool / goo_nut / goo_dragon_mouth corrosive slow
   mistSlowTimer?: number; // mist_hydrangea 3x3 cooling mist slow
+  customWorkshopId?: string;
+  customHitboxScale?: number;
+  customCoinReward?: number;
+  customPoisonDps?: number;
+  customPoisonTimer?: number;
 }
 
 export interface Projectile {
@@ -1169,6 +1175,8 @@ export interface Projectile {
   bounceCount?: number;
   iceBonus?: number; // twin_chili_shooter +50% vs ice enemies
   armorBonusMult?: number; // iron_thistle +60% vs armor/helmets
+  appliesCustomPoisonDps?: number;
+  appliesCustomPoisonSec?: number;
 }
 
 export interface SunOrb {
@@ -1419,6 +1427,20 @@ export interface GameSimulationState {
   isFinalGameBattle?: boolean;
   imitaterTargetId?: PlantId;
   pendingMetalSwap?: { row: number; col: number; costPaid: number; slotIndex: number } | null;
+  // Workshop level overrides
+  activeRows?: number;
+  laneTerrains?: Array<'grass' | 'water' | 'roof' | 'sand'>;
+  workshopLevelId?: string;
+  workshopLevelName?: string;
+  firstZombieRuleDisabled?: boolean;
+  zombieSpeedMult?: number;
+  maxPlantsLost?: number | null;
+  surviveSeconds?: number | null;
+  workshopWeatherKind?: 'none' | 'fog' | 'sandstorm';
+  workshopSkyColor?: string;
+  workshopGrassTint?: string;
+  skySunRateMode?: 'normal' | 'fast' | 'slow' | 'none';
+  loseReason?: string;
 }
 
 export interface SaveData {

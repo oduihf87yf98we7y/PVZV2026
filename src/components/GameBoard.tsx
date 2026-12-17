@@ -35,6 +35,7 @@ import {
   collectSunAtPoint,
   computeCanvasViewport,
   createGameSimulation,
+  createWorkshopSimulation,
   executeMetalLettuceSwap,
   fireBananaLauncher,
   fireCobCannon,
@@ -43,17 +44,17 @@ import {
   getPlantCost,
   launchHollyBerry,
   moveMineCartPlant,
-  pixelToGrid,
   plantConveyorSeedAt,
   plantSeedAt,
   shovelAt,
+  simPixelToGrid,
   startLastStandBattle,
   stepSimulation,
   triggerPlantClickAbility,
   triggerPlantFood,
 } from '../game/rules';
 import { GameSimulationState, LevelConfig, PlantId } from '../game/types';
-import { ALL_ENEMIES_DB } from '../game/zombiesData';
+import { CustomWorkshopLevel, resolveEnemyDef, resolvePlantDef } from '../game/workshopData';
 import { PlantThumb } from './SpriteThumb';
 
 export interface VictoryOutcome {
@@ -75,6 +76,8 @@ interface GameBoardProps {
   starterSunBonus: number;
   muted: boolean;
   settings: AppSettings;
+  workshopLevel?: CustomWorkshopLevel;
+  onBackToWorkshop?: () => void;
   onOpenSettings: () => void;
   onToggleMute: () => void;
   onEarnCoins: (amount: number) => void;
@@ -91,6 +94,8 @@ export function GameBoard({
   starterSunBonus,
   muted,
   settings,
+  workshopLevel,
+  onBackToWorkshop,
   onOpenSettings,
   onToggleMute,
   onEarnCoins,
@@ -101,21 +106,27 @@ export function GameBoard({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const settingsRef = useRef<AppSettings>(settings);
   settingsRef.current = settings;
-  const simRef = useRef<GameSimulationState>(
-    (() => {
-      const sim = createGameSimulation({
-        mode: 'campaign',
-        worldId: level.worldId,
-        levelNum: level.levelNum,
-        selectedPlants: deck,
-        imitaterTargetId,
-        goldenShovel,
-        starterSunBonus,
-      });
-      sim.simulationSpeed = settings.defaultSpeed;
-      return sim;
-    })(),
-  );
+  const fpsRef = useRef<number>(60);
+  const buildSim = () => {
+    const sim = workshopLevel
+      ? createWorkshopSimulation(workshopLevel, deck, { goldenShovel })
+      : createGameSimulation({
+          mode: 'campaign',
+          worldId: level.worldId,
+          levelNum: level.levelNum,
+          selectedPlants: deck,
+          imitaterTargetId,
+          goldenShovel,
+          starterSunBonus,
+        });
+    sim.simulationSpeed = settings.defaultSpeed;
+    return sim;
+  };
+  const initialSimRef = useRef<GameSimulationState | null>(null);
+  if (!initialSimRef.current) {
+    initialSimRef.current = buildSim();
+  }
+  const simRef = useRef<GameSimulationState>(initialSimRef.current);
 
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const [shovelActive, setShovelActive] = useState(false);
@@ -142,6 +153,13 @@ export function GameBoard({
     zombossMaxHp: 0,
     zombossName: '',
     zombossPhase: 1 as 1 | 2 | 3,
+    surviveRemaining:
+      simRef.current.surviveSeconds !== null && simRef.current.surviveSeconds !== undefined
+        ? Math.max(0, Math.ceil(simRef.current.surviveSeconds - simRef.current.battleTime))
+        : null,
+    plantsLostCount: simRef.current.plantsLost,
+    maxPlantsLost: simRef.current.maxPlantsLost ?? null,
+    loseReason: simRef.current.loseReason ?? null,
   }));
   const device = useDeviceMode();
   const isCompact = device.isMobileUI;
@@ -187,12 +205,19 @@ export function GameBoard({
     const boss = sim.zombies.find((z) => !z.isDead && z.isZomboss);
     const nextZombossHp = boss ? Math.max(0, Math.round(boss.hp)) : null;
     const nextZombossMaxHp = boss ? boss.maxHp : 0;
-    const nextZombossName = boss ? ALL_ENEMIES_DB[boss.id].name : '';
+    const nextZombossName = boss ? resolveEnemyDef(boss.id).name : '';
     const nextZombossPhase = boss?.bossPhase ?? 1;
     const nextPlanning = Boolean(sim.planningPhase);
     const nextConveyor = Boolean(sim.isConveyor);
     const nextQueue = sim.conveyorQueue ?? [];
     const nextProtected = sim.protectedPlantUids?.length ?? 0;
+    const nextSurvive =
+      sim.surviveSeconds !== null && sim.surviveSeconds !== undefined
+        ? Math.max(0, Math.ceil(sim.surviveSeconds - sim.battleTime))
+        : null;
+    const nextLost = sim.plantsLost;
+    const nextMaxLost = sim.maxPlantsLost ?? null;
+    const nextLoseReason = sim.loseReason ?? null;
 
     setHud((prev) => {
       const slotsSame =
@@ -223,6 +248,10 @@ export function GameBoard({
         prev.zombossMaxHp === nextZombossMaxHp &&
         prev.zombossName === nextZombossName &&
         prev.zombossPhase === nextZombossPhase &&
+        prev.surviveRemaining === nextSurvive &&
+        prev.plantsLostCount === nextLost &&
+        prev.maxPlantsLost === nextMaxLost &&
+        prev.loseReason === nextLoseReason &&
         slotsSame &&
         queueSame
       ) {
@@ -246,21 +275,17 @@ export function GameBoard({
         zombossMaxHp: nextZombossMaxHp,
         zombossName: nextZombossName,
         zombossPhase: nextZombossPhase,
+        surviveRemaining: nextSurvive,
+        plantsLostCount: nextLost,
+        maxPlantsLost: nextMaxLost,
+        loseReason: nextLoseReason,
       };
     });
   };
 
   const restartLevel = () => {
     clearAllBattleTimersAndEntities(simRef.current);
-    const nextSim = createGameSimulation({
-      mode: 'campaign',
-      worldId: level.worldId,
-      levelNum: level.levelNum,
-      selectedPlants: deck,
-      imitaterTargetId,
-      goldenShovel,
-      starterSunBonus,
-    });
+    const nextSim = buildSim();
     nextSim.simulationSpeed = settingsRef.current.defaultSpeed;
     simRef.current = nextSim;
     victoryRecordedRef.current = false;
@@ -271,6 +296,12 @@ export function GameBoard({
     setAimingArtillery(null);
     syncHud();
   };
+
+  useEffect(() => {
+    return () => {
+      clearAllBattleTimersAndEntities(simRef.current);
+    };
+  }, [level.worldId, level.levelNum, workshopLevel?.id]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -295,17 +326,25 @@ export function GameBoard({
       return vp;
     };
 
-    const dpr = getQualityDpr(settings.quality);
+    const dpr = getQualityDpr(settingsRef.current.quality);
     syncCanvasBackingSize(dpr);
     let pausedFrameDrawn = false;
+    let lastPausedDebug = settingsRef.current.debugMode;
+    let lastPausedQuality = settingsRef.current.quality;
 
     const loop = (now: number) => {
       const rawDt = (now - lastTs) / 1000;
       lastTs = now;
+      if (rawDt > 0.0005 && rawDt < 0.25) {
+        const instFps = 1 / rawDt;
+        fpsRef.current = fpsRef.current * 0.88 + instFps * 0.12;
+      }
       const sim = simRef.current;
 
       if (sim.phase === 'paused') {
-        if (!pausedFrameDrawn) {
+        const curDebug = settingsRef.current.debugMode;
+        const curQual = settingsRef.current.quality;
+        if (!pausedFrameDrawn || curDebug !== lastPausedDebug || curQual !== lastPausedQuality) {
           const ctx = canvas.getContext('2d');
           if (ctx) {
             const curSettings = settingsRef.current;
@@ -320,11 +359,15 @@ export function GameBoard({
                 screenShake: curSettings.screenShake,
                 showHealthAndDamage: curSettings.showHealthAndDamage,
                 quality: curSettings.quality,
+                debugMode: curSettings.debugMode,
+                fps: fpsRef.current,
               },
               vp,
             );
           }
           pausedFrameDrawn = true;
+          lastPausedDebug = curDebug;
+          lastPausedQuality = curQual;
         }
         raf = requestAnimationFrame(loop);
         return;
@@ -335,10 +378,12 @@ export function GameBoard({
 
       if (sim.phase === 'victory' && !victoryRecordedRef.current) {
         victoryRecordedRef.current = true;
-        const unusedLawnmowers = sim.lawnmowers.filter((m) => m.armed && !m.used).length;
-        const outcome = onVictory(level.worldId, level.levelNum, unusedLawnmowers);
-        setVictoryOutcome(outcome);
-        if (outcome.awardedKey) soundEngine.playKeyUnlock();
+        if (!workshopLevel) {
+          const unusedLawnmowers = sim.lawnmowers.filter((m) => m.armed && !m.used).length;
+          const outcome = onVictory(level.worldId, level.levelNum, unusedLawnmowers);
+          setVictoryOutcome(outcome);
+          if (outcome.awardedKey) soundEngine.playKeyUnlock();
+        }
       }
 
       const ctx = canvas.getContext('2d');
@@ -355,6 +400,8 @@ export function GameBoard({
             screenShake: curSettings.screenShake,
             showHealthAndDamage: curSettings.showHealthAndDamage,
             quality: curSettings.quality,
+            debugMode: curSettings.debugMode,
+            fps: fpsRef.current,
           },
           vp,
         );
@@ -371,9 +418,8 @@ export function GameBoard({
     raf = requestAnimationFrame(loop);
     return () => {
       cancelAnimationFrame(raf);
-      clearAllBattleTimersAndEntities(simRef.current);
     };
-  }, [level.worldId, level.levelNum, settings.quality]);
+  }, [level.worldId, level.levelNum, workshopLevel?.id]);
 
   // Keyboard shortcuts (supports 1..9 slots)
   useEffect(() => {
@@ -443,7 +489,7 @@ export function GameBoard({
       syncHud();
     }
 
-    const cell = pixelToGrid(pos.x, pos.y);
+    const cell = simPixelToGrid(sim, pos.x, pos.y);
     const { selectedSlot: slotIdx, shovelActive: sh, plantFoodActive: pf, aimingArtillery: aimCell } = toolRef.current;
     if (!cell) {
       hoverRef.current = null;
@@ -487,7 +533,7 @@ export function GameBoard({
       return;
     }
 
-    const cell = pixelToGrid(pos.x, pos.y);
+    const cell = simPixelToGrid(sim, pos.x, pos.y);
     if (!cell) return;
 
     if (aimingArtillery) {
@@ -673,7 +719,7 @@ export function GameBoard({
                 <span className="px-2 text-[11px] text-stone-400">...</span>
               ) : (
                 hud.conveyorQueue.map((pid, idx) => {
-                  const def = PLANTS_DB[pid];
+                  const def = resolvePlantDef(pid);
                   const active = selectedSlot === idx;
                   return (
                     <button
@@ -700,7 +746,7 @@ export function GameBoard({
             </>
           ) : (
             hud.slots.map((slot, idx) => {
-              const def = PLANTS_DB[slot.plantId];
+              const def = resolvePlantDef(slot.plantId);
               const cost = getPlantCost(simRef.current, slot.plantId);
               const ready = slot.cooldownRemaining <= 0;
               const affordable = hud.sun >= cost;
@@ -881,10 +927,22 @@ export function GameBoard({
         }
       >
         <div className={`flex items-center gap-1.5 font-semibold text-stone-200 ${isCompact ? 'text-[10px]' : 'text-[11px] gap-2'}`}>
-          <span className="max-w-[125px] truncate sm:max-w-none">{level.worldName}</span>
-          <span className="text-stone-400 font-mono-nums">Nv.{level.levelNum}/10</span>
+          <span className="max-w-[125px] truncate sm:max-w-none">
+            {workshopLevel ? workshopLevel.name : level.worldName}
+          </span>
+          <span className="text-stone-400 font-mono-nums">
+            {workshopLevel ? 'Taller' : `Nv.${level.levelNum}/10`}
+          </span>
           {level.levelMode === 'save_our_seeds' && (
             <span className="text-emerald-300">· Prot:{hud.protectedCount}</span>
+          )}
+          {hud.surviveRemaining !== null && (
+            <span className="text-sky-300 font-mono-nums">· ⏱{hud.surviveRemaining}s</span>
+          )}
+          {hud.maxPlantsLost !== null && (
+            <span className="text-rose-300 font-mono-nums">
+              · Bajas:{hud.plantsLostCount}/{hud.maxPlantsLost}
+            </span>
           )}
         </div>
         <div className="flex items-center gap-1.5">
@@ -1054,11 +1112,12 @@ export function GameBoard({
 
               <button
                 type="button"
-                onClick={onExitToMap}
+                data-testid={onBackToWorkshop ? 'back-to-workshop-btn' : undefined}
+                onClick={onBackToWorkshop ?? onExitToMap}
                 className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-stone-800 px-5 py-2.5 text-sm font-semibold text-rose-200 hover:bg-rose-950/60"
               >
                 <LogOut className="h-4 w-4" />
-                {t('exitMenuBtn')}
+                {onBackToWorkshop ? 'Volver al Taller' : t('exitMenuBtn')}
               </button>
             </div>
           </div>
@@ -1073,7 +1132,9 @@ export function GameBoard({
               {level.isFinalGameBattle ? t('championTitle') : t('victoryTitle')}
             </h2>
             <p className="mt-1 text-xs sm:text-sm text-stone-300">
-              Completaste {level.worldName} — Nivel {level.levelNum}
+              {workshopLevel
+                ? `¡Completaste el nivel del Taller "${workshopLevel.name}"!`
+                : `Completaste ${level.worldName} — Nivel ${level.levelNum}`}
             </p>
 
             {(level.isFinalGameBattle || victoryOutcome?.unlockedFinalTrophy) && (
@@ -1101,7 +1162,7 @@ export function GameBoard({
                 <div className="text-left">
                   <div className="text-xs font-bold text-emerald-300">¡Nueva Planta Desbloqueada!</div>
                   <div className="text-sm sm:text-base font-bold text-white">
-                    {PLANTS_DB[victoryOutcome.awardedPlant].name}
+                    {resolvePlantDef(victoryOutcome.awardedPlant).name}
                   </div>
                 </div>
               </div>
@@ -1125,10 +1186,11 @@ export function GameBoard({
               </button>
               <button
                 type="button"
-                onClick={onExitToMap}
+                data-testid={onBackToWorkshop ? 'back-to-workshop-btn' : undefined}
+                onClick={onBackToWorkshop ?? onExitToMap}
                 className="min-h-[44px] rounded-xl bg-emerald-600 px-6 py-2 text-sm font-bold text-white hover:bg-emerald-500"
               >
-                {t('continueMapBtn')}
+                {onBackToWorkshop ? 'Volver al Taller' : t('continueMapBtn')}
               </button>
             </div>
           </div>
@@ -1140,14 +1202,17 @@ export function GameBoard({
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-3 sm:p-4">
           <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-2xl border border-rose-500/60 bg-stone-900 p-5 sm:p-6 text-center shadow-2xl">
             <h2 className="font-display text-2xl sm:text-3xl font-bold text-rose-400">{t('defeatTitle')}</h2>
-            <p className="mt-2 text-xs sm:text-sm text-stone-300">{t('defeatSub')}</p>
+            <p className="mt-2 text-xs sm:text-sm text-stone-300">
+              {hud.loseReason || t('defeatSub')}
+            </p>
             <div className="mt-5 flex justify-center gap-3">
               <button
                 type="button"
-                onClick={onExitToMap}
+                data-testid={onBackToWorkshop ? 'back-to-workshop-btn' : undefined}
+                onClick={onBackToWorkshop ?? onExitToMap}
                 className="min-h-[44px] rounded-xl border border-stone-700 bg-stone-800 px-4 py-2 text-sm font-semibold text-stone-200 hover:bg-stone-700"
               >
-                {t('backToMapBtn')}
+                {onBackToWorkshop ? 'Volver al Taller' : t('backToMapBtn')}
               </button>
               <button
                 type="button"

@@ -13,6 +13,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TutorialBoard } from './components/TutorialBoard';
 import { WorldMapCanvas } from './components/WorldMapCanvas';
+import { WorkshopHub } from './components/WorkshopHub';
 import { ZombBox } from './components/ZombBox';
 import { soundEngine } from './game/audio';
 import { I18nProvider } from './game/i18n';
@@ -37,10 +38,24 @@ import {
   unlockCreatorPlantFromDay7,
   unlockWorldWithKey,
 } from './game/storage';
-import { PlantId, SaveData, ShopItemId } from './game/types';
-import { buildLevelConfig } from './game/worldsData';
+import { LevelConfig, PlantId, SaveData, ShopItemId } from './game/types';
+import {
+  CustomWorkshopLevel,
+  getWorkshopPlantsList,
+} from './game/workshopData';
+import { WORLDS_BY_ID, WORLDS_DB, buildLevelConfig } from './game/worldsData';
 
-type Screen = 'title' | 'map' | 'seed_select' | 'battle' | 'tutorial' | 'almanac' | 'zombbox' | 'shop';
+type Screen =
+  | 'title'
+  | 'map'
+  | 'seed_select'
+  | 'battle'
+  | 'tutorial'
+  | 'almanac'
+  | 'zombbox'
+  | 'shop'
+  | 'workshop'
+  | 'workshop_test';
 
 export default function App() {
   const [save, setSave] = useState<SaveData>(() => {
@@ -63,6 +78,8 @@ export default function App() {
   const [selectedLevelNum, setSelectedLevelNum] = useState<number>(1);
   const [battleDeck, setBattleDeck] = useState<PlantId[]>([]);
   const [battleImitaterTargetId, setBattleImitaterTargetId] = useState<PlantId | undefined>(undefined);
+  const [workshopTestLevel, setWorkshopTestLevel] = useState<CustomWorkshopLevel | null>(null);
+  const [workshopEditingLevel, setWorkshopEditingLevel] = useState<CustomWorkshopLevel | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showDailyStreak, setShowDailyStreak] = useState(false);
   const [showDay7PlantChoice, setShowDay7PlantChoice] = useState(false);
@@ -104,6 +121,19 @@ export default function App() {
     }
     saveSettings(settings);
   }, [settings]);
+
+  // Global F3 / F4 shortcut for Modo Técnico (FPS & Hitboxes)
+  useEffect(() => {
+    const onDebugKey = (e: KeyboardEvent) => {
+      if (e.key !== 'F3' && e.key !== 'F4') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      e.preventDefault();
+      setSettings((prev) => ({ ...prev, debugMode: !prev.debugMode }));
+    };
+    window.addEventListener('keydown', onDebugKey);
+    return () => window.removeEventListener('keydown', onDebugKey);
+  }, []);
 
   // Honor ?autostart=1 test flag immediately
   useEffect(() => {
@@ -234,6 +264,42 @@ export default function App() {
   };
 
   const activeLevel = buildLevelConfig(selectedWorldId, selectedLevelNum);
+  const workshopLevelConfig: LevelConfig | null = workshopTestLevel
+    ? (() => {
+        const wDef = WORLDS_BY_ID[workshopTestLevel.worldId] ?? WORLDS_DB[0];
+        return {
+          worldId: wDef.id,
+          worldName: wDef.name,
+          levelNum: 1,
+          levelTitle: workshopTestLevel.name,
+          timeOfDay: wDef.timeOfDay,
+          weatherEvent:
+            workshopTestLevel.conditions.fogOrSandstorm === 'sandstorm'
+              ? 'sandstorm'
+              : wDef.weatherEvent,
+          boardHazard: 'none',
+          levelMode: workshopTestLevel.seedMode === 'conveyor' ? 'conveyor' : 'standard',
+          startingSun: workshopTestLevel.startingSun,
+          flagCount: Math.max(1, workshopTestLevel.waves.filter((w) => w.isFlag).length),
+          waves: [],
+          previewEnemies: [],
+          hasZomboss: false,
+          isFinalGameBattle: false,
+        };
+      })()
+    : null;
+  const workshopTestDeck: PlantId[] = workshopTestLevel
+    ? workshopTestLevel.seedMode === 'fixed_deck' && workshopTestLevel.fixedDeck.length > 0
+      ? (workshopTestLevel.fixedDeck.slice(0, 9) as PlantId[])
+      : Array.from(
+          new Set<PlantId>([
+            ...getWorkshopPlantsList()
+              .slice(0, 4)
+              .map((p) => p.id as PlantId),
+            ...unlockedPlants,
+          ]),
+        ).slice(0, Math.min(9, Math.max(8, maxSlots)))
+    : [];
 
   return (
     <I18nProvider language={settings.language}>
@@ -265,6 +331,7 @@ export default function App() {
             onOpenDailyStreak={() => setShowDailyStreak(true)}
             onOpenAlmanac={() => setScreen('almanac')}
             onOpenZombBox={() => setScreen('zombbox')}
+            onOpenWorkshop={() => setScreen('workshop')}
             onStartTutorial={() => setScreen('tutorial')}
             onOpenOptions={() => setShowSettings(true)}
           />
@@ -313,6 +380,7 @@ export default function App() {
 
         {screen === 'battle' && (
           <GameBoard
+            key={`battle-${activeLevel.worldId}-${activeLevel.levelNum}`}
             level={activeLevel}
             deck={battleDeck.length > 0 ? battleDeck : unlockedPlants.slice(0, 5)}
             imitaterTargetId={battleImitaterTargetId}
@@ -346,6 +414,41 @@ export default function App() {
         )}
 
         {screen === 'zombbox' && <ZombBox settings={settings} onBack={() => setScreen('title')} />}
+
+        {screen === 'workshop' && (
+          <WorkshopHub
+            initialEditLevel={workshopEditingLevel}
+            onBack={() => {
+              setWorkshopEditingLevel(null);
+              setScreen('title');
+            }}
+            onTestLevel={(lvl) => {
+              setWorkshopEditingLevel(lvl);
+              setWorkshopTestLevel(lvl);
+              setScreen('workshop_test');
+            }}
+          />
+        )}
+
+        {screen === 'workshop_test' && workshopTestLevel && workshopLevelConfig && (
+          <GameBoard
+            key={`ws-${workshopTestLevel.id}-${workshopTestLevel.updatedAt}`}
+            level={workshopLevelConfig}
+            deck={workshopTestDeck}
+            coins={save.coins}
+            goldenShovel={goldenShovel}
+            starterSunBonus={0}
+            muted={save.muted}
+            settings={settings}
+            workshopLevel={workshopTestLevel}
+            onBackToWorkshop={() => setScreen('workshop')}
+            onOpenSettings={() => setShowSettings(true)}
+            onToggleMute={handleToggleMute}
+            onEarnCoins={handleEarnCoins}
+            onVictory={handleBattleVictory}
+            onExitToMap={() => setScreen('workshop')}
+          />
+        )}
       </div>
 
       {showDailyStreak && (

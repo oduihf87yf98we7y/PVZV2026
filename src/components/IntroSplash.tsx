@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface IntroSplashProps {
   onFinish: () => void;
 }
+
+const INTRO_LOGO_SRC = '/assets/aistudio/Gemini_Generated_Image_64d96d69e1a04416_076774ef.png';
 
 const LIGHT_MOTES = [
   { left: '14%', top: '24%', size: 4, delay: '0s', dur: '3.6s' },
@@ -18,22 +20,45 @@ const LIGHT_MOTES = [
 ];
 
 export function IntroSplash({ onFinish }: IntroSplashProps) {
+  const [imgReady, setImgReady] = useState(false);
   const [exiting, setExiting] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const finishedRef = useRef(false);
 
+  const triggerFinish = () => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    onFinish();
+  };
+
+  // Handle cached image immediately on mount + hard safety timeout so splash can never hang
   useEffect(() => {
-    const exitTimer = window.setTimeout(() => setExiting(true), 2150);
-    const doneTimer = window.setTimeout(() => onFinish(), 2550);
+    if (imgRef.current && imgRef.current.complete && imgRef.current.naturalWidth > 0) {
+      setImgReady(true);
+    }
+    const safetyTimer = window.setTimeout(() => {
+      setImgReady(true);
+    }, 3200);
+    return () => window.clearTimeout(safetyTimer);
+  }, []);
+
+  // Run the 4.5s reveal sequence (0-0.8s fade-in, 0.8-3.8s steady crisp visibility, 3.8-4.5s fade-out)
+  useEffect(() => {
+    if (!imgReady) return;
+    const exitTimer = window.setTimeout(() => setExiting(true), 3800);
+    const doneTimer = window.setTimeout(triggerFinish, 4500);
     return () => {
       window.clearTimeout(exitTimer);
       window.clearTimeout(doneTimer);
     };
-  }, [onFinish]);
+  }, [imgReady]);
 
   return (
     <div
       data-testid="intro-splash"
-      className={`fixed inset-0 z-50 flex h-[100dvh] w-[100vw] flex-col items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_center,#141d2e_0%,#090d16_62%,#04060b_100%)] text-stone-100 transition-opacity duration-400 ${
-        exiting ? 'opacity-0' : 'opacity-100'
+      onClick={triggerFinish}
+      className={`fixed inset-0 z-50 flex h-[100dvh] w-[100vw] flex-col items-center justify-center bg-[radial-gradient(circle_at_center,#141d2e_0%,#090d16_62%,#04060b_100%)] text-stone-100 transition-opacity duration-700 ${
+        exiting ? 'pointer-events-none opacity-0' : 'opacity-100'
       }`}
       style={{
         paddingTop: 'max(0.75rem, env(safe-area-inset-top))',
@@ -43,7 +68,7 @@ export function IntroSplash({ onFinish }: IntroSplashProps) {
       }}
     >
       {/* Subtle Light Particles */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+      <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
         {LIGHT_MOTES.map((m, i) => (
           <span
             key={i}
@@ -64,7 +89,7 @@ export function IntroSplash({ onFinish }: IntroSplashProps) {
       <button
         type="button"
         data-testid="intro-skip-btn"
-        onClick={onFinish}
+        onClick={triggerFinish}
         className="fixed z-20 flex min-h-[40px] items-center rounded-lg border border-stone-700/80 bg-stone-900/75 px-3.5 py-1.5 text-xs font-semibold text-stone-300 backdrop-blur-sm hover:border-stone-500 hover:bg-stone-800 hover:text-white cursor-pointer"
         style={{
           top: 'max(0.75rem, env(safe-area-inset-top))',
@@ -74,19 +99,28 @@ export function IntroSplash({ onFinish }: IntroSplashProps) {
         Saltar
       </button>
 
-      {/* Center Exact Logo with Soft Studio Halo & Light Flash */}
-      <div className="animate-intro-logo relative flex flex-col items-center justify-center gap-3 px-4">
-        <div className="relative overflow-hidden rounded-3xl bg-white p-2.5 sm:p-3.5 shadow-[0_0_70px_rgba(255,255,255,0.18),0_0_32px_rgba(16,185,129,0.22)] ring-1 ring-white/40">
+      {/* Center Exact Logo with Uncropped Responsive Framing & Soft Halo */}
+      <div
+        className={`relative flex max-w-full flex-col items-center justify-center gap-3 px-4 transition-opacity duration-300 ${
+          imgReady ? 'animate-intro-logo opacity-100' : 'opacity-0'
+        }`}
+      >
+        <div className="relative flex items-center justify-center rounded-3xl bg-white p-3 sm:p-5 shadow-[0_0_70px_rgba(255,255,255,0.22),0_0_32px_rgba(16,185,129,0.24)] ring-1 ring-white/50">
           <img
-            src="/assets/aistudio/Gemini_Generated_Image_64d96d69e1a04416_076774ef.png"
+            ref={imgRef}
+            src={INTRO_LOGO_SRC}
             alt="Jalil's Entertainment"
-            referrerPolicy="no-referrer"
-            className="h-[min(42dvh,220px)] w-[min(42dvh,220px)] sm:h-60 sm:w-60 object-contain select-none"
+            loading="eager"
+            decoding="sync"
+            onLoad={() => setImgReady(true)}
+            onError={() => setImgReady(true)}
+            className="block max-w-[75vw] max-h-[60dvh] w-auto h-auto object-contain select-none"
           />
-          <div
-            aria-hidden="true"
-            className="animate-intro-sheen pointer-events-none absolute -inset-y-10 -left-1/2 w-1/2 bg-gradient-to-r from-transparent via-white/75 to-transparent"
-          />
+          {imgReady && (
+            <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-3xl" aria-hidden="true">
+              <div className="animate-intro-sheen absolute -inset-y-10 -left-1/2 w-1/2 bg-gradient-to-r from-transparent via-white/70 to-transparent" />
+            </div>
+          )}
         </div>
 
         <p className="text-center text-xs sm:text-sm font-medium tracking-wide text-stone-300/90">

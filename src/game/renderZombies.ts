@@ -230,17 +230,14 @@ export function drawZombieSprite(
     if (opts.deathKind === 'ash') {
       ctx.globalAlpha *= Math.max(0.05, 1 - dp);
       ctx.scale(1 - dp * 0.22, 1 - dp * 0.35);
-      ctx.filter = `brightness(${Math.max(0.25, 1 - dp * 0.85)}) contrast(1.25)`;
     } else if (opts.deathKind === 'ice') {
       ctx.globalAlpha *= Math.max(0.08, 1 - dp);
       ctx.scale(1 + dp * 0.12, 1 - dp * 0.12);
-      ctx.filter = 'hue-rotate(155deg) saturate(1.4)';
     } else {
       ctx.globalAlpha *= Math.max(0.05, 1 - dp);
       ctx.rotate(dp * 1.15);
     }
   }
-  if (opts.hitFlash) ctx.filter = 'brightness(1.5)';
 
   // Special non-humanoid creatures
   if (enemyId === 'zombie_chicken' || enemyId === 'zombie_wasp' || enemyId === 'mini_symbiont' || enemyId === 'zombie_falcon') {
@@ -987,6 +984,16 @@ export function drawZombieSprite(
     ctx.fillStyle = '#e9d5ff';
     ctx.font = 'bold 13px sans-serif';
     ctx.fillText('Zzz', 0, headY - s * 0.42 - Math.abs(Math.sin(opts.time * 2)) * 5);
+  }
+
+  if (opts.hitFlash) {
+    ctx.save();
+    ctx.globalAlpha *= 0.26;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(0, -s * 0.05, s * 0.42, s * 0.68, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   ctx.restore();

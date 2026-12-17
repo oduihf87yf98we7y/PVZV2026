@@ -359,12 +359,6 @@ export function drawPlantSprite(
     ctx.scale(Math.abs(spin) * 0.75 + 0.25, 1);
   }
 
-  if (opts.hitFlash) {
-    ctx.filter = 'brightness(1.55)';
-  } else if (opts.imitaterTint) {
-    ctx.filter = 'saturate(0.28) brightness(1.18)';
-  }
-
   // Protected Seed golden halo
   if (opts.isProtectedSeed) {
     ctx.save();
@@ -2496,6 +2490,16 @@ export function drawPlantSprite(
   }
   if (opts.blinded) {
     drawShadedCircle(ctx, 0, -s * 0.4, s * 0.15, '#fef08a', darkenHex('#ca8a04', 0.35), 1.6);
+  }
+
+  if (opts.hitFlash) {
+    ctx.save();
+    ctx.globalAlpha *= 0.24;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, s * 0.46, s * 0.48, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   ctx.restore();

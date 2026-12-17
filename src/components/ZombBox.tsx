@@ -18,11 +18,10 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../game/i18n';
 import { PLANT_ORDER, PLANTS_DB } from '../game/plantsData';
+import { drawAnyPlantSprite, drawAnyZombieSprite } from '../game/renderCache';
 import {
   HoverInfo,
   ManualAimMode,
-  drawPlantSprite,
-  drawZombieSprite,
   renderGameScene,
 } from '../game/renderer';
 import { AppSettings, DEFAULT_SETTINGS, getQualityDpr } from '../game/settings';
@@ -77,6 +76,13 @@ import {
   WORLD_SPECIAL_ORDER,
   WORLD_ZOMBOT_ORDER,
 } from '../game/zombiesData';
+import {
+  getWorkshopPlantsList,
+  getWorkshopZombiesList,
+  resolveEnemyDef,
+  resolvePlantDef,
+  subscribeWorkshopUpdates,
+} from '../game/workshopData';
 import { PlantThumb, ZombieThumb } from './SpriteThumb';
 
 interface ZombBoxProps {
@@ -91,9 +97,13 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
   const { t } = useI18n();
   const device = useDeviceMode();
   const [tab, setTab] = useState<'plants' | 'enemies' | 'sandbox'>('plants');
+  const [workshopRev, setWorkshopRev] = useState(0);
+  useEffect(() => subscribeWorkshopUpdates(() => setWorkshopRev((v) => v + 1)), []);
+  const workshopPlants = useMemo(() => getWorkshopPlantsList(), [workshopRev]);
+  const workshopZombies = useMemo(() => getWorkshopZombiesList(), [workshopRev]);
 
   // Tab A (Plants)
-  const [plantGroup, setPlantGroup] = useState<'all' | PlantGroup>('all');
+  const [plantGroup, setPlantGroup] = useState<'all' | 'workshop' | PlantGroup>('all');
   const [plantQuery, setPlantQuery] = useState('');
   const [inspectedPlant, setInspectedPlant] = useState<PlantId>('brawny_pea');
   const [plantAnim, setPlantAnim] = useState<PlantAnimState>('idle');
@@ -101,7 +111,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
   const plantStageRef = useRef<HTMLCanvasElement | null>(null);
 
   // Tab B (Enemies)
-  const [enemyFilter, setEnemyFilter] = useState<'all' | 'base_special' | 'world_special' | 'gargantuars' | 'zombots'>('all');
+  const [enemyFilter, setEnemyFilter] = useState<'all' | 'workshop' | 'base_special' | 'world_special' | 'gargantuars' | 'zombots'>('all');
   const [enemyQuery, setEnemyQuery] = useState('');
   const [inspectedEnemy, setInspectedEnemy] = useState<EnemyId>('boxer_zombie');
   const [enemyAnim, setEnemyAnim] = useState<ZombieAnimState>('walk');
@@ -110,11 +120,11 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
   // Tab C (Sandbox 5x9 - 100% Isolated from Campaign Save)
   const [sandboxWorldId, setSandboxWorldId] = useState<string>('ancient_egypt');
   const [sandboxPlant, setSandboxPlant] = useState<PlantId>('brawny_pea');
-  const [sandboxEnemy, setSandboxEnemy] = useState<BaseZombieId | WorldExtraZombieId | GargantuarId | ZombotId>('boxer_zombie');
+  const [sandboxEnemy, setSandboxEnemy] = useState<EnemyId>('boxer_zombie');
   const [sandboxPlantSearch, setSandboxPlantSearch] = useState('');
   const [sandboxEnemySearch, setSandboxEnemySearch] = useState('');
-  const [sandboxPlantGroup, setSandboxPlantGroup] = useState<'all' | PlantGroup>('all');
-  const [sandboxEnemyFilter, setSandboxEnemyFilter] = useState<'all' | 'base_special' | 'world_special' | 'gargantuars' | 'zombots'>('all');
+  const [sandboxPlantGroup, setSandboxPlantGroup] = useState<'all' | 'workshop' | PlantGroup>('all');
+  const [sandboxEnemyFilter, setSandboxEnemyFilter] = useState<'all' | 'workshop' | 'base_special' | 'world_special' | 'gargantuars' | 'zombots'>('all');
   const [sandboxPickerOpen, setSandboxPickerOpen] = useState<boolean>(false);
   const [sandboxPickerKind, setSandboxPickerKind] = useState<'plants' | 'enemies'>('plants');
   const [mobileSandboxModalOpen, setMobileSandboxModalOpen] = useState<boolean>(false);
@@ -138,6 +148,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
   const sandboxCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const hoverRef = useRef<HoverInfo | null>(null);
   const sandboxDirtyRef = useRef<boolean>(true);
+  const fpsRef = useRef<number>(60);
   const viewportRef = useRef<CanvasViewport>({
     viewW: CANVAS_W,
     viewH: CANVAS_H,
@@ -155,30 +166,38 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
 
   const sandboxPlantsList = useMemo(() => {
     const q = normalizeSearchText(sandboxPlantSearch);
-    return PLANT_ORDER.filter((id) => {
-      const def = PLANTS_DB[id];
-      if (sandboxPlantGroup !== 'all' && def.group !== sandboxPlantGroup) return false;
-      if (!q) return true;
+    const workshopIds = workshopPlants.map((p) => p.id as PlantId);
+    const pool =
+      sandboxPlantGroup === 'workshop'
+        ? workshopIds
+        : sandboxPlantGroup === 'all'
+        ? [...PLANT_ORDER, ...workshopIds]
+        : PLANT_ORDER.filter((id) => PLANTS_DB[id].group === sandboxPlantGroup);
+    if (!q) return pool;
+    return pool.filter((id) => {
+      const def = resolvePlantDef(id);
       return normalizeSearchText(def.name).includes(q) || normalizeSearchText(def.role).includes(q);
     });
-  }, [sandboxPlantSearch, sandboxPlantGroup]);
+  }, [sandboxPlantSearch, sandboxPlantGroup, workshopPlants]);
 
-  const sandboxEnemiesPool = useMemo(() => {
+  const sandboxEnemiesPool = useMemo((): EnemyId[] => {
+    const wsIds = workshopZombies.map((z) => z.id as EnemyId);
+    if (sandboxEnemyFilter === 'workshop') return wsIds;
     if (sandboxEnemyFilter === 'base_special') return ORIGINAL_BASE_SPECIAL_ORDER;
     if (sandboxEnemyFilter === 'world_special') return WORLD_SPECIAL_ORDER;
     if (sandboxEnemyFilter === 'gargantuars') return WORLD_GARGANTUAR_ORDER;
     if (sandboxEnemyFilter === 'zombots') return WORLD_ZOMBOT_ORDER;
-    return SELECTABLE_ENEMY_ORDER;
-  }, [sandboxEnemyFilter]);
+    return [...SELECTABLE_ENEMY_ORDER, ...wsIds];
+  }, [sandboxEnemyFilter, workshopZombies]);
 
   const sandboxEnemiesList = useMemo(() => {
     const q = normalizeSearchText(sandboxEnemySearch);
     if (!q) return sandboxEnemiesPool;
     return sandboxEnemiesPool.filter((id) => {
-      const def = ALL_ENEMIES_DB[id];
+      const def = resolveEnemyDef(id);
       return (
         normalizeSearchText(def.name).includes(q) ||
-        normalizeSearchText(def.specialSummary).includes(q)
+        normalizeSearchText(def.specialSummary ?? def.description ?? '').includes(q)
       );
     });
   }, [sandboxEnemySearch, sandboxEnemiesPool]);
@@ -203,6 +222,24 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
       setSandboxEnemy(sandboxEnemiesList[0]);
     }
   }, [sandboxEnemiesList, sandboxEnemy]);
+
+  useEffect(() => {
+    if (
+      inspectedPlant.startsWith('ws_plant_') &&
+      !workshopPlants.some((p) => p.id === inspectedPlant)
+    ) {
+      setInspectedPlant('brawny_pea');
+    }
+  }, [workshopPlants, inspectedPlant]);
+
+  useEffect(() => {
+    if (
+      inspectedEnemy.startsWith('ws_zombie_') &&
+      !workshopZombies.some((z) => z.id === inspectedEnemy)
+    ) {
+      setInspectedEnemy('boxer_zombie');
+    }
+  }, [workshopZombies, inspectedEnemy]);
 
   useEffect(() => {
     return () => {
@@ -262,7 +299,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
             ? Math.abs(Math.sin(t * 7))
             : 0;
 
-        drawPlantSprite(ctx, inspectedPlant, 140, 130, 1.9, {
+        drawAnyPlantSprite(ctx, inspectedPlant, 140, 130, 1.9, {
           time: t,
           attackAnim: attackVal,
           punchHand,
@@ -299,13 +336,13 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
       const ctx = canvas.getContext('2d');
       if (ctx) {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        const def = ALL_ENEMIES_DB[inspectedEnemy];
+        const def = resolveEnemyDef(inspectedEnemy);
         const world = def.worldId ? WORLDS_BY_ID[def.worldId] : undefined;
         ctx.fillStyle = world ? world.palette[2] : '#1c1917';
         ctx.fillRect(0, 0, 280, 220);
         ctx.fillStyle = world ? world.palette[1] : '#3f6212';
         ctx.fillRect(0, 150, 280, 70);
-        drawZombieSprite(
+        drawAnyZombieSprite(
           ctx,
           inspectedEnemy,
           140,
@@ -372,8 +409,12 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
     window.addEventListener('resize', onResize);
 
     const loop = (now: number) => {
-      const rawDt = Math.min(0.1, (now - lastTs) / 1000);
+      const rawFrameDt = (now - lastTs) / 1000;
+      const rawDt = Math.min(0.1, rawFrameDt);
       lastTs = now;
+      if (rawFrameDt > 0.0005 && rawFrameDt < 0.25) {
+        fpsRef.current = fpsRef.current * 0.88 + (1 / rawFrameDt) * 0.12;
+      }
       const sim = simRef.current;
       const vp = syncCanvasBackingSize();
 
@@ -399,6 +440,8 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
             screenShake: settings.screenShake,
             showHealthAndDamage: settings.showHealthAndDamage,
             quality: settings.quality,
+            debugMode: settings.debugMode,
+            fps: fpsRef.current,
           },
           vp,
         );
@@ -424,7 +467,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', onResize);
     };
-  }, [tab, sandboxPaused, sandboxSpeed, settings.quality, settings.screenShake, settings.showHealthAndDamage, device.isMobileUI]);
+  }, [tab, sandboxPaused, sandboxSpeed, settings.quality, settings.screenShake, settings.showHealthAndDamage, settings.debugMode, device.isMobileUI]);
 
   const switchSandboxWorld = (worldId: string) => {
     setSandboxWorldId(worldId);
@@ -514,11 +557,11 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
       const z = sim.zombies.find((zb) => !zb.isDead && zb.row === cell.row && Math.abs(zb.x - pos.x) <= 45);
       if (z) {
         setInspectedCellInfo(
-          `${ALL_ENEMIES_DB[z.id].name} · HP ${Math.round(z.hp)}/${z.maxHp} · Armadura ${Math.round(z.armorHp)} · Escudo ${Math.round(z.shieldHp)}`,
+          `${resolveEnemyDef(z.id).name} · HP ${Math.round(z.hp)}/${z.maxHp} · Armadura ${Math.round(z.armorHp)} · Escudo ${Math.round(z.shieldHp)}`,
         );
       } else if (p) {
         setInspectedCellInfo(
-          `${PLANTS_DB[p.id].name} · HP ${Math.round(p.hp)}/${p.maxHp} · (${cell.row + 1},${cell.col + 1})`,
+          `${resolvePlantDef(p.id).name} · HP ${Math.round(p.hp)}/${p.maxHp} · (${cell.row + 1},${cell.col + 1})`,
         );
       } else {
         setInspectedCellInfo(`Casilla vacía (${cell.row + 1}, ${cell.col + 1})`);
@@ -584,7 +627,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
       markUpdated();
       return;
     }
-    if (existing && PLANTS_DB[existing.id]?.clickableAbility) {
+    if (existing && resolvePlantDef(existing.id)?.clickableAbility) {
       if (triggerPlantClickAbility(sim, cell.row, cell.col)) {
         markUpdated();
         return;
@@ -592,7 +635,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
     }
 
     if (canPlantAt(sim, sandboxPlant, cell.row, cell.col)) {
-      const def = PLANTS_DB[sandboxPlant];
+      const def = resolvePlantDef(sandboxPlant);
       const cost = getPlantCost(sim, sandboxPlant);
       if (!sim.infiniteSun) {
         if (sim.sun < cost) return;
@@ -619,15 +662,22 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
   };
 
   const normalizedPlantQuery = normalizeSearchText(plantQuery);
-  const filteredPlants = PLANT_ORDER.filter((id) => {
-    const def = PLANTS_DB[id];
-    if (plantGroup !== 'all' && def.group !== plantGroup) return false;
+  const allTabPlantsPool: PlantId[] =
+    plantGroup === 'workshop'
+      ? workshopPlants.map((p) => p.id as PlantId)
+      : plantGroup === 'all'
+      ? [...PLANT_ORDER, ...workshopPlants.map((p) => p.id as PlantId)]
+      : PLANT_ORDER.filter((id) => PLANTS_DB[id].group === plantGroup);
+  const filteredPlants = allTabPlantsPool.filter((id) => {
+    const def = resolvePlantDef(id);
     if (normalizedPlantQuery && !normalizeSearchText(def.name).includes(normalizedPlantQuery)) return false;
     return true;
   });
 
-  const enemyPool =
-    enemyFilter === 'base_special'
+  const enemyPool: EnemyId[] =
+    enemyFilter === 'workshop'
+      ? workshopZombies.map((z) => z.id as EnemyId)
+      : enemyFilter === 'base_special'
       ? ORIGINAL_BASE_SPECIAL_ORDER
       : enemyFilter === 'world_special'
       ? WORLD_SPECIAL_ORDER
@@ -635,10 +685,10 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
       ? WORLD_GARGANTUAR_ORDER
       : enemyFilter === 'zombots'
       ? WORLD_ZOMBOT_ORDER
-      : SELECTABLE_ENEMY_ORDER;
+      : [...SELECTABLE_ENEMY_ORDER, ...workshopZombies.map((z) => z.id as EnemyId)];
   const normalizedEnemyQuery = normalizeSearchText(enemyQuery);
   const filteredEnemies = enemyPool.filter((id) => {
-    const def = ALL_ENEMIES_DB[id];
+    const def = resolveEnemyDef(id);
     if (normalizedEnemyQuery && !normalizeSearchText(def.name).includes(normalizedEnemyQuery)) return false;
     return true;
   });
@@ -715,7 +765,8 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                 <div className="flex flex-wrap gap-1.5">
                   {(
                     [
-                      ['all', `Todas (${PLANT_ORDER.length})`],
+                      ['all', `Todas (${PLANT_ORDER.length + workshopPlants.length})`],
+                      ['workshop', `Mis Creaciones (${workshopPlants.length})`],
                       ['base', `Base (${PLANT_ORDER.filter((id) => PLANTS_DB[id].group === 'base').length})`],
                       ['botanical', `Botánicas (${PLANT_ORDER.filter((id) => PLANTS_DB[id].group === 'botanical').length})`],
                       ['tactical', `Tácticas (${PLANT_ORDER.filter((id) => PLANTS_DB[id].group === 'tactical').length})`],
@@ -756,7 +807,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                 }`}
               >
                 {filteredPlants.map((id) => {
-                  const def = PLANTS_DB[id];
+                  const def = resolvePlantDef(id);
                   return (
                     <button
                       key={id}
@@ -823,11 +874,11 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                 </div>
               )}
               <div>
-                <h2 className="text-lg font-bold text-white">{PLANTS_DB[inspectedPlant].name}</h2>
-                <p className="text-xs text-emerald-300">{PLANTS_DB[inspectedPlant].specialSummary}</p>
-                <p className="mt-2 text-xs text-stone-300">{PLANTS_DB[inspectedPlant].description}</p>
+                <h2 className="text-lg font-bold text-white">{resolvePlantDef(inspectedPlant).name}</h2>
+                <p className="text-xs text-emerald-300">{resolvePlantDef(inspectedPlant).specialSummary}</p>
+                <p className="mt-2 text-xs text-stone-300">{resolvePlantDef(inspectedPlant).description}</p>
                 <p className="mt-2 text-xs text-amber-300">
-                  <strong>Nutriente:</strong> {PLANTS_DB[inspectedPlant].plantFoodEffect}
+                  <strong>Nutriente:</strong> {resolvePlantDef(inspectedPlant).plantFoodEffect}
                 </p>
               </div>
             </aside>
@@ -842,7 +893,8 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                 <div className="flex flex-wrap gap-1.5">
                   {(
                     [
-                      ['all', `Todos (${SELECTABLE_ENEMY_ORDER.length})`],
+                      ['all', `Todos (${SELECTABLE_ENEMY_ORDER.length + workshopZombies.length})`],
+                      ['workshop', `Mis Creaciones (${workshopZombies.length})`],
                       ['base_special', `Base y Especiales (${ORIGINAL_BASE_SPECIAL_ORDER.length})`],
                       ['world_special', `Especiales de Mundo (${WORLD_SPECIAL_ORDER.length})`],
                       ['gargantuars', `Zombisteins (${WORLD_GARGANTUAR_ORDER.length})`],
@@ -881,7 +933,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                 }`}
               >
                 {filteredEnemies.map((id) => {
-                  const def = ALL_ENEMIES_DB[id];
+                  const def = resolveEnemyDef(id);
                   return (
                     <button
                       key={id}
@@ -935,12 +987,12 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                 ))}
               </div>
               <div>
-                <h2 className="text-lg font-bold text-white">{ALL_ENEMIES_DB[inspectedEnemy].name}</h2>
-                <p className="text-xs text-rose-300">{ALL_ENEMIES_DB[inspectedEnemy].specialSummary}</p>
-                <p className="mt-2 text-xs text-stone-300">{ALL_ENEMIES_DB[inspectedEnemy].description}</p>
-                {ALL_ENEMIES_DB[inspectedEnemy].weaponTheme && (
+                <h2 className="text-lg font-bold text-white">{resolveEnemyDef(inspectedEnemy).name}</h2>
+                <p className="text-xs text-rose-300">{resolveEnemyDef(inspectedEnemy).specialSummary}</p>
+                <p className="mt-2 text-xs text-stone-300">{resolveEnemyDef(inspectedEnemy).description}</p>
+                {resolveEnemyDef(inspectedEnemy).weaponTheme && (
                   <p className="mt-2 text-xs text-amber-300">
-                    <strong>Arma / Equipo:</strong> {ALL_ENEMIES_DB[inspectedEnemy].weaponTheme}
+                    <strong>Arma / Equipo:</strong> {resolveEnemyDef(inspectedEnemy).weaponTheme}
                   </p>
                 )}
               </div>
@@ -969,7 +1021,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                     }`}
                   >
                     <PlantThumb plantId={sandboxPlant} size={24} />
-                    <span className="max-w-[130px] truncate">{PLANTS_DB[sandboxPlant].name}</span>
+                    <span className="max-w-[130px] truncate">{resolvePlantDef(sandboxPlant).name}</span>
                     <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-75" />
                   </button>
 
@@ -987,7 +1039,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                     }`}
                   >
                     <ZombieThumb enemyId={sandboxEnemy} size={24} />
-                    <span className="max-w-[130px] truncate">{ALL_ENEMIES_DB[sandboxEnemy].name}</span>
+                    <span className="max-w-[130px] truncate">{resolveEnemyDef(sandboxEnemy).name}</span>
                     <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-75" />
                   </button>
 
@@ -1160,11 +1212,14 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                       {sandboxPlantsList.length === 0 ? (
                         <option value={sandboxPlant}>Sin coincidencias</option>
                       ) : (
-                        sandboxPlantsList.map((id) => (
-                          <option key={id} value={id}>
-                            {PLANTS_DB[id].name} ({PLANTS_DB[id].cost} ☀)
-                          </option>
-                        ))
+                        sandboxPlantsList.map((id) => {
+                          const pDef = resolvePlantDef(id);
+                          return (
+                            <option key={id} value={id}>
+                              {pDef.name} ({pDef.cost} ☀)
+                            </option>
+                          );
+                        })
                       )}
                     </select>
                   </div>
@@ -1201,11 +1256,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                       aria-label="Selector de enemigo sandbox"
                       data-testid="zombbox-zombie-select"
                       value={sandboxEnemy}
-                      onChange={(e) =>
-                        setSandboxEnemy(
-                          e.target.value as BaseZombieId | WorldExtraZombieId | GargantuarId | ZombotId,
-                        )
-                      }
+                      onChange={(e) => setSandboxEnemy(e.target.value as EnemyId)}
                       className="max-w-[195px] rounded-md border border-stone-700 bg-stone-950 px-2 py-1 text-xs text-white"
                     >
                       {sandboxEnemiesList.length === 0 ? (
@@ -1213,7 +1264,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                       ) : (
                         sandboxEnemiesList.map((id) => (
                           <option key={id} value={id}>
-                            {ALL_ENEMIES_DB[id].name}
+                            {resolveEnemyDef(id).name}
                           </option>
                         ))
                       )}
@@ -1336,7 +1387,8 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                   {sandboxPickerKind === 'plants'
                     ? (
                         [
-                          ['all', `Todas (${PLANT_ORDER.length})`],
+                          ['all', `Todas (${PLANT_ORDER.length + workshopPlants.length})`],
+                          ['workshop', `Mis Creaciones (${workshopPlants.length})`],
                           ['base', 'Base'],
                           ['botanical', 'Botánicas'],
                           ['tactical', 'Tácticas'],
@@ -1360,7 +1412,8 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                       ))
                     : (
                         [
-                          ['all', `Todos (${SELECTABLE_ENEMY_ORDER.length})`],
+                          ['all', `Todos (${SELECTABLE_ENEMY_ORDER.length + workshopZombies.length})`],
+                          ['workshop', `Mis Creaciones (${workshopZombies.length})`],
                           ['base_special', 'Base y Esp.'],
                           ['world_special', 'Esp. Mundo'],
                           ['gargantuars', 'Zombisteins'],
@@ -1386,7 +1439,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                   {sandboxPickerKind === 'plants' ? (
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-5">
                       {sandboxPlantsList.map((id) => {
-                        const def = PLANTS_DB[id];
+                        const def = resolvePlantDef(id);
                         const active = sandboxPlant === id && sandboxTool === 'plant';
                         return (
                           <button
@@ -1414,16 +1467,14 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                   ) : (
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-5">
                       {sandboxEnemiesList.map((id) => {
-                        const def = ALL_ENEMIES_DB[id];
+                        const def = resolveEnemyDef(id);
                         const active = sandboxEnemy === id && sandboxTool === 'zombie';
                         return (
                           <button
                             key={id}
                             type="button"
                             onClick={() => {
-                              setSandboxEnemy(
-                                id as BaseZombieId | WorldExtraZombieId | GargantuarId | ZombotId,
-                              );
+                              setSandboxEnemy(id);
                               setSandboxTool('zombie');
                             }}
                             className={`flex min-h-[48px] items-center gap-2 rounded-xl border p-1.5 text-left active:scale-[0.98] cursor-pointer ${
@@ -1458,7 +1509,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                         ? 'Lechuga Metálica: toca otra casilla aliada para intercambiar posiciones.'
                         : aimingArtillery.kind === 'mecha_pea'
                         ? 'Mecha-Guisante (50 ☀): toca un zombi enemigo en el tablero para desplegar una copia.'
-                        : `Modo mira (${PLANTS_DB[aimingArtillery.kind].name}): toca una casilla objetivo en el tablero.`}
+                        : `Modo mira (${resolvePlantDef(aimingArtillery.kind).name}): toca una casilla objetivo en el tablero.`}
                     </span>
                     <button
                       type="button"
@@ -1480,7 +1531,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                 ) : (
                   <span className="text-rose-200">
                     Modo <strong>Colocar Zombi</strong>: toca cualquier casilla del jardín para situar{' '}
-                    <strong>{ALL_ENEMIES_DB[sandboxEnemy].name}</strong> · Activos: {sandboxStats.zombies} · Bajas:{' '}
+                    <strong>{resolveEnemyDef(sandboxEnemy).name}</strong> · Activos: {sandboxStats.zombies} · Bajas:{' '}
                     {sandboxStats.killed}
                   </span>
                 )}
@@ -1667,7 +1718,8 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 touch-pan-x">
                               {(
                                 [
-                                  ['all', `Todas (${PLANT_ORDER.length})`],
+                                  ['all', `Todas (${PLANT_ORDER.length + workshopPlants.length})`],
+                                  ['workshop', `Mis Creaciones (${workshopPlants.length})`],
                                   ['base', 'Base'],
                                   ['botanical', 'Botánicas'],
                                   ['tactical', 'Tácticas'],
@@ -1693,7 +1745,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
 
                             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                               {sandboxPlantsList.map((id) => {
-                                const def = PLANTS_DB[id];
+                                const def = resolvePlantDef(id);
                                 const active = sandboxPlant === id && sandboxTool === 'plant';
                                 return (
                                   <button
@@ -1741,7 +1793,8 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 touch-pan-x">
                               {(
                                 [
-                                  ['all', `Todos (${SELECTABLE_ENEMY_ORDER.length})`],
+                                  ['all', `Todos (${SELECTABLE_ENEMY_ORDER.length + workshopZombies.length})`],
+                                  ['workshop', `Mis Creaciones (${workshopZombies.length})`],
                                   ['base_special', 'Base y Esp.'],
                                   ['world_special', 'Esp. Mundo'],
                                   ['gargantuars', 'Zombisteins'],
@@ -1765,16 +1818,14 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
 
                             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                               {sandboxEnemiesList.map((id) => {
-                                const def = ALL_ENEMIES_DB[id];
+                                const def = resolveEnemyDef(id);
                                 const active = sandboxEnemy === id && sandboxTool === 'zombie';
                                 return (
                                   <button
                                     key={id}
                                     type="button"
                                     onClick={() => {
-                                      setSandboxEnemy(
-                                        id as BaseZombieId | WorldExtraZombieId | GargantuarId | ZombotId,
-                                      );
+                                      setSandboxEnemy(id);
                                       setSandboxTool('zombie');
                                       setMobileSandboxModalOpen(false);
                                     }}
@@ -1859,7 +1910,7 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
 
                               <div>
                                 <div className="mb-1 text-[11px] font-bold uppercase tracking-wider text-stone-400">
-                                  Fila y oleadas rápidas ({ALL_ENEMIES_DB[sandboxEnemy].name})
+                                  Fila y oleadas rápidas ({resolveEnemyDef(sandboxEnemy).name})
                                 </div>
                                 <div className="flex items-center gap-1.5">
                                   <select

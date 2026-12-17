@@ -5,6 +5,8 @@ export interface RenderSettings {
   screenShake?: boolean;
   showHealthAndDamage?: boolean;
   quality?: VisualQuality;
+  debugMode?: boolean;
+  fps?: number;
 }
 
 export type ManualAimMode =

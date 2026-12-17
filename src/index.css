@@ -44,30 +44,28 @@
 @keyframes screen-enter {
   0% {
     opacity: 0;
-    transform: translateY(8px) scale(0.992);
   }
   100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
   }
 }
 
 @keyframes intro-logo-reveal {
   0% {
     opacity: 0;
-    transform: scale(0.82);
+    transform: scale(0.92);
   }
-  22% {
+  18% {
     opacity: 1;
-    transform: scale(1.02);
+    transform: scale(1);
   }
-  78% {
+  84% {
     opacity: 1;
-    transform: scale(1.06);
+    transform: scale(1);
   }
   100% {
-    opacity: 0;
-    transform: scale(1.1);
+    opacity: 1;
+    transform: scale(1.015);
   }
 }
 
@@ -76,19 +74,19 @@
     opacity: 0;
     transform: translateX(-140%) rotate(22deg);
   }
-  30% {
+  24% {
     opacity: 0;
   }
-  48% {
-    opacity: 0.75;
+  38% {
+    opacity: 0.7;
   }
-  65% {
+  56% {
     opacity: 0;
-    transform: translateX(150%) rotate(22deg);
+    transform: translateX(260%) rotate(22deg);
   }
   100% {
     opacity: 0;
-    transform: translateX(150%) rotate(22deg);
+    transform: translateX(260%) rotate(22deg);
   }
 }
 
@@ -239,11 +237,11 @@
   }
 
   .animate-intro-logo {
-    animation: intro-logo-reveal 2500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    animation: intro-logo-reveal 4500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   }
 
   .animate-intro-sheen {
-    animation: intro-sheen 2500ms ease-in-out forwards;
+    animation: intro-sheen 4500ms ease-in-out forwards;
   }
 }
 

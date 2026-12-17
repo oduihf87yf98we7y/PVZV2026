@@ -268,6 +268,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {settings.showHealthAndDamage ? t('on') : t('off')}
               </button>
             </div>
+
+            <div className="flex items-center justify-between gap-3 border-t border-stone-800/80 pt-2.5">
+              <div>
+                <div className="text-xs font-semibold text-white">{t('settingsDebugMode')}</div>
+                <div className="text-[11px] text-stone-400">{t('settingsDebugModeDesc')}</div>
+              </div>
+              <button
+                type="button"
+                data-testid="toggle-debug-mode-btn"
+                onClick={() => onUpdateSettings({ debugMode: !settings.debugMode })}
+                className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                  settings.debugMode ? 'bg-cyan-600 text-white' : 'bg-stone-700 text-stone-300'
+                }`}
+              >
+                {settings.debugMode ? t('on') : t('off')}
+              </button>
+            </div>
           </section>
 
           {/* Gameplay & Transfer */}

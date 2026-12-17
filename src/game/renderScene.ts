@@ -1,4 +1,10 @@
-import { blitStaticBackground, drawCachedLawnmower, drawCachedPlantSprite, drawCachedZombieSprite } from './renderCache';
+import {
+  blitStaticBackground,
+  drawAnyPlantSprite,
+  drawCachedLawnmower,
+  drawCachedPlantSprite,
+  drawCachedZombieSprite,
+} from './renderCache';
 import { drawPlantSprite } from './renderPlants';
 import {
   HoverInfo,
@@ -21,14 +27,12 @@ import { drawArmorPieceGeometry, drawZombieSprite } from './renderZombies';
 import {
   CANVAS_H,
   CANVAS_W,
-  CELL_H,
   CELL_W,
   COLS,
   CanvasViewport,
   GRID_ORIGIN_X,
-  GRID_ORIGIN_Y,
-  ROWS,
-  gridToPixel,
+  getSimGridMetrics,
+  simGridToPixel,
 } from './rules';
 import type { GameSimulationState } from './types';
 
@@ -40,6 +44,7 @@ export function renderGameScene(
   viewport?: CanvasViewport,
 ): void {
   const th = getWorldTheme(sim.worldId);
+  const { rows, originY, cellH } = getSimGridMetrics(sim);
   const allowShake = renderSettings?.screenShake !== false;
   const showHealthAndDamage = renderSettings?.showHealthAndDamage !== false;
   const isPerf = renderSettings?.quality === 'performance';
@@ -48,7 +53,7 @@ export function renderGameScene(
   ctx.save();
   if (viewport && (viewport.viewW !== CANVAS_W || viewport.viewH !== CANVAS_H)) {
     const { viewW, viewH, offsetX, offsetY } = viewport;
-    const horizonScreenY = offsetY + GRID_ORIGIN_Y + 8;
+    const horizonScreenY = offsetY + originY + 8;
 
     // Seamless full-bleed ground base (no black bars anywhere)
     ctx.fillStyle = sim.timeOfDay === 'night' ? darkenHex(th.rightMarginCol, 0.35) : th.rightMarginCol;
@@ -68,24 +73,32 @@ export function renderGameScene(
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, viewW, horizonScreenY);
 
+    if (sim.workshopSkyColor) {
+      ctx.save();
+      ctx.globalAlpha = 0.32;
+      ctx.fillStyle = sim.workshopSkyColor;
+      ctx.fillRect(0, 0, viewW, horizonScreenY);
+      ctx.restore();
+    }
+
     // Left patio extension strip (for widescreen phones)
     if (offsetX > 0) {
-      ctx.fillStyle = makeLinearShade(ctx, 0, offsetY + GRID_ORIGIN_Y, offsetX + GRID_ORIGIN_X, offsetY + GRID_ORIGIN_Y, th.patioBg);
-      ctx.fillRect(0, offsetY + GRID_ORIGIN_Y, offsetX + 2, ROWS * CELL_H + 65 + Math.max(0, viewH - (offsetY + CANVAS_H)));
+      ctx.fillStyle = makeLinearShade(ctx, 0, offsetY + originY, offsetX + GRID_ORIGIN_X, offsetY + originY, th.patioBg);
+      ctx.fillRect(0, offsetY + originY, offsetX + 2, rows * cellH + 65 + Math.max(0, viewH - (offsetY + CANVAS_H)));
       ctx.strokeStyle = th.patioLine;
       ctx.lineWidth = 1.6;
-      for (let rowIdx = 0; rowIdx * 36 < ROWS * CELL_H + 60; rowIdx++) {
-        const fy = offsetY + GRID_ORIGIN_Y + rowIdx * 36;
+      for (let rowIdx = 0; rowIdx * 36 < rows * cellH + 60; rowIdx++) {
+        const fy = offsetY + originY + rowIdx * 36;
         ctx.beginPath();
         ctx.moveTo(0, fy);
         ctx.lineTo(offsetX + 2, fy);
         ctx.stroke();
       }
       // Subtle right-side lane extensions so zombies emerge naturally from extended lawn
-      for (let r = 0; r < ROWS; r++) {
-        const ry = offsetY + GRID_ORIGIN_Y + r * CELL_H;
+      for (let r = 0; r < rows; r++) {
+        const ry = offsetY + originY + r * cellH;
         ctx.fillStyle = r % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.06)';
-        ctx.fillRect(offsetX + CANVAS_W - 2, ry, Math.max(0, viewW - (offsetX + CANVAS_W) + 2), CELL_H);
+        ctx.fillRect(offsetX + CANVAS_W - 2, ry, Math.max(0, viewW - (offsetX + CANVAS_W) + 2), cellH);
       }
     }
 
@@ -105,15 +118,22 @@ export function renderGameScene(
     ctx.fillStyle = sim.timeOfDay === 'night' ? '#0f172a' : th.rightMarginCol;
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
     drawStaticHorizonLayer(ctx, sim);
+    if (sim.workshopSkyColor) {
+      ctx.save();
+      ctx.globalAlpha = 0.34;
+      ctx.fillStyle = sim.workshopSkyColor;
+      ctx.fillRect(0, 0, CANVAS_W, originY + 8);
+      ctx.restore();
+    }
     renderLiveSceneOverlay(ctx, sim);
 
     // Flagstone Patio (left column) & Masonry Curb Border
-    ctx.fillStyle = makeLinearShade(ctx, 0, GRID_ORIGIN_Y, GRID_ORIGIN_X, GRID_ORIGIN_Y, th.patioBg);
-    ctx.fillRect(0, GRID_ORIGIN_Y, GRID_ORIGIN_X, ROWS * CELL_H + 65);
+    ctx.fillStyle = makeLinearShade(ctx, 0, originY, GRID_ORIGIN_X, originY, th.patioBg);
+    ctx.fillRect(0, originY, GRID_ORIGIN_X, rows * cellH + 65);
     ctx.strokeStyle = th.patioLine;
     ctx.lineWidth = 1.6;
-    for (let rowIdx = 0; rowIdx * 36 < ROWS * CELL_H + 60; rowIdx++) {
-      const fy = GRID_ORIGIN_Y + rowIdx * 36;
+    for (let rowIdx = 0; rowIdx * 36 < rows * cellH + 60; rowIdx++) {
+      const fy = originY + rowIdx * 36;
       ctx.beginPath();
       ctx.moveTo(0, fy);
       ctx.lineTo(GRID_ORIGIN_X - 8, fy);
@@ -124,30 +144,54 @@ export function renderGameScene(
       ctx.lineTo(vx, fy + 36);
       ctx.stroke();
     }
-    drawRivetedPlate(ctx, GRID_ORIGIN_X - 10, GRID_ORIGIN_Y, 10, ROWS * CELL_H, 2, th.patioBg, th.patioLine, 1.6);
+    drawRivetedPlate(ctx, GRID_ORIGIN_X - 10, originY, 10, rows * cellH, 2, th.patioBg, th.patioLine, 1.6);
     drawWorldBaseHouse(ctx, sim);
 
     ctx.fillStyle = sim.timeOfDay === 'night' ? darkenHex(th.rightMarginCol, 0.35) : th.rightMarginCol;
-    ctx.fillRect(GRID_ORIGIN_X + COLS * CELL_W, GRID_ORIGIN_Y, CANVAS_W - (GRID_ORIGIN_X + COLS * CELL_W), ROWS * CELL_H + 65);
+    ctx.fillRect(GRID_ORIGIN_X + COLS * CELL_W, originY, CANVAS_W - (GRID_ORIGIN_X + COLS * CELL_W), rows * cellH + 65);
   } else {
     // Lightweight world-aware live celestial & "escena viva" overlay
     renderLiveSceneOverlay(ctx, sim);
   }
 
-  // 5x9 Dynamic Water Ripples, Cart Highlight & Textured Hazards
-  for (let r = 0; r < ROWS; r++) {
+  // Dynamic Water Ripples, Cart Highlight & Textured Hazards
+  for (let r = 0; r < rows; r++) {
+    const terrain = sim.laneTerrains?.[r] ?? 'grass';
     for (let c = 0; c < COLS; c++) {
       const x = GRID_ORIGIN_X + c * CELL_W;
-      const y = GRID_ORIGIN_Y + r * CELL_H;
-      const cell = sim.grid[r][c];
+      const y = originY + r * cellH;
+      const cell = sim.grid[r]?.[c];
+      if (!cell) continue;
 
       if (!usedBgCache) {
-        drawWorldTile(ctx, sim.worldId, r, c, x, y, cell.hasWater);
+        if (rows === 6) {
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.scale(1, cellH / 104);
+          drawWorldTile(ctx, sim.worldId, r, c, 0, 0, cell.hasWater || terrain === 'water');
+          ctx.restore();
+        } else {
+          drawWorldTile(ctx, sim.worldId, r, c, x, y, cell.hasWater || terrain === 'water');
+        }
+        if (terrain === 'roof') {
+          ctx.fillStyle = (r + c) % 2 === 0 ? 'rgba(180, 83, 9, 0.42)' : 'rgba(146, 64, 14, 0.46)';
+          ctx.fillRect(x, y, CELL_W, cellH);
+        } else if (terrain === 'sand') {
+          ctx.fillStyle = (r + c) % 2 === 0 ? 'rgba(217, 119, 6, 0.28)' : 'rgba(245, 158, 11, 0.24)';
+          ctx.fillRect(x, y, CELL_W, cellH);
+        }
+        if (sim.workshopGrassTint && terrain !== 'water') {
+          ctx.save();
+          ctx.globalAlpha = 0.24;
+          ctx.fillStyle = sim.workshopGrassTint;
+          ctx.fillRect(x, y, CELL_W, cellH);
+          ctx.restore();
+        }
 
         if (cell.hasBoostTile) {
           ctx.strokeStyle = th.accent;
           ctx.lineWidth = 3;
-          ctx.strokeRect(x + 5, y + 5, CELL_W - 10, CELL_H - 10);
+          ctx.strokeRect(x + 5, y + 5, CELL_W - 10, cellH - 10);
         }
         if (cell.hasPowerTile || cell.powerTileSymbol) {
           const sym = cell.powerTileSymbol;
@@ -155,12 +199,12 @@ export function renderGameScene(
           const fillCol = sym === 'beta' ? 'rgba(244,114,182,0.22)' : sym === 'gamma' ? 'rgba(250,204,21,0.22)' : 'rgba(34,211,238,0.22)';
           ctx.save();
           ctx.fillStyle = fillCol;
-          ctx.fillRect(x + 8, y + 8, CELL_W - 16, CELL_H - 16);
+          ctx.fillRect(x + 8, y + 8, CELL_W - 16, cellH - 16);
           ctx.strokeStyle = borderCol;
           ctx.lineWidth = 2.6;
-          ctx.strokeRect(x + 8, y + 8, CELL_W - 16, CELL_H - 16);
+          ctx.strokeRect(x + 8, y + 8, CELL_W - 16, cellH - 16);
           ctx.beginPath();
-          ctx.arc(x + CELL_W / 2, y + CELL_H / 2, 22, 0, Math.PI * 2);
+          ctx.arc(x + CELL_W / 2, y + cellH / 2, 22, 0, Math.PI * 2);
           ctx.stroke();
           if (sym) {
             ctx.fillStyle = borderCol;
@@ -176,13 +220,13 @@ export function renderGameScene(
           ctx.lineWidth = 3;
           ctx.beginPath();
           ctx.moveTo(x + 15, y);
-          ctx.lineTo(x + 15, y + CELL_H);
+          ctx.lineTo(x + 15, y + cellH);
           ctx.moveTo(x + CELL_W - 15, y);
-          ctx.lineTo(x + CELL_W - 15, y + CELL_H);
+          ctx.lineTo(x + CELL_W - 15, y + cellH);
           ctx.stroke();
           ctx.strokeStyle = '#78350f';
           ctx.lineWidth = 3;
-          for (let ry = y + 12; ry < y + CELL_H; ry += 18) {
+          for (let ry = y + 12; ry < y + cellH; ry += 18) {
             ctx.beginPath();
             ctx.moveTo(x + 11, ry);
             ctx.lineTo(x + CELL_W - 11, ry);
@@ -196,36 +240,36 @@ export function renderGameScene(
         ctx.lineWidth = 1.8;
         const rx = x + 18 + ((sim.battleTime * 18 + c * 15) % 36);
         ctx.beginPath();
-        ctx.moveTo(rx, y + 30);
-        ctx.quadraticCurveTo(rx + 14, y + 25, rx + 28, y + 30);
-        ctx.moveTo(rx - 8, y + 62);
-        ctx.quadraticCurveTo(rx + 6, y + 58, rx + 20, y + 62);
+        ctx.moveTo(rx, y + cellH * 0.29);
+        ctx.quadraticCurveTo(rx + 14, y + cellH * 0.24, rx + 28, y + cellH * 0.29);
+        ctx.moveTo(rx - 8, y + cellH * 0.6);
+        ctx.quadraticCurveTo(rx + 6, y + cellH * 0.56, rx + 20, y + cellH * 0.6);
         ctx.stroke();
       }
       if (cell.hasMineCart && sim.selectedCartCell && sim.selectedCartCell.row === r && sim.selectedCartCell.col === c) {
         ctx.strokeStyle = '#facc15';
         ctx.lineWidth = 3.5;
-        ctx.strokeRect(x + 6, y + 6, CELL_W - 12, CELL_H - 12);
+        ctx.strokeRect(x + 6, y + 6, CELL_W - 12, cellH - 12);
       }
       if (cell.hazard) {
         const cxCell = x + CELL_W / 2;
-        const cyCell = y + CELL_H / 2;
+        const cyCell = y + cellH / 2;
         if (cell.hazard.kind === 'grave' || cell.hazard.kind === 'tomb_obstacle') {
           // Chiseled beveled tombstone slab with angled shoulders, engraved skull/cross & mossy dirt mound
           ctx.fillStyle = '#451a03';
           ctx.beginPath();
-          ctx.ellipse(cxCell, y + CELL_H - 9, 29, 7, 0, 0, Math.PI * 2);
+          ctx.ellipse(cxCell, y + cellH - 9, 29, 7, 0, 0, Math.PI * 2);
           ctx.fill();
           ctx.beginPath();
-          ctx.moveTo(x + 21, y + CELL_H - 13);
+          ctx.moveTo(x + 21, y + cellH - 13);
           ctx.lineTo(x + 21, y + 32);
           ctx.lineTo(x + 31, y + 17);
           ctx.lineTo(cxCell, y + 13);
           ctx.lineTo(x + CELL_W - 31, y + 17);
           ctx.lineTo(x + CELL_W - 21, y + 32);
-          ctx.lineTo(x + CELL_W - 21, y + CELL_H - 13);
+          ctx.lineTo(x + CELL_W - 21, y + cellH - 13);
           ctx.closePath();
-          ctx.fillStyle = makeLinearShade(ctx, x + 21, y + 13, x + CELL_W - 21, y + CELL_H - 13, '#64748b');
+          ctx.fillStyle = makeLinearShade(ctx, x + 21, y + 13, x + CELL_W - 21, y + cellH - 13, '#64748b');
           ctx.fill();
           ctx.lineWidth = 2.3;
           ctx.strokeStyle = '#1e293b';
@@ -234,12 +278,12 @@ export function renderGameScene(
           ctx.strokeStyle = 'rgba(226,232,240,0.45)';
           ctx.lineWidth = 1.5;
           ctx.beginPath();
-          ctx.moveTo(x + 24, y + CELL_H - 16);
+          ctx.moveTo(x + 24, y + cellH - 16);
           ctx.lineTo(x + 24, y + 33);
           ctx.lineTo(x + 32, y + 20);
           ctx.lineTo(cxCell, y + 16);
           ctx.stroke();
-          drawRivetedPlate(ctx, x + 15, y + CELL_H - 18, CELL_W - 30, 10, 3, '#475569', '#1e293b', 1.8);
+          drawRivetedPlate(ctx, x + 15, y + cellH - 18, CELL_W - 30, 10, 3, '#475569', '#1e293b', 1.8);
           // Engraved cross & R.I.P. stone grooves
           ctx.strokeStyle = '#1e293b';
           ctx.lineWidth = 2.4;
@@ -249,8 +293,8 @@ export function renderGameScene(
           ctx.moveTo(cxCell - 8, y + 33);
           ctx.lineTo(cxCell + 8, y + 33);
           ctx.stroke();
-          drawShadedCircle(ctx, x + 23, y + CELL_H - 14, 5, '#16a34a', '#14532d', 1.2, false);
-          drawShadedCircle(ctx, x + 29, y + CELL_H - 12, 3.5, '#22c55e', '#14532d', 1, false);
+          drawShadedCircle(ctx, x + 23, y + cellH - 14, 5, '#16a34a', '#14532d', 1.2, false);
+          drawShadedCircle(ctx, x + 29, y + cellH - 12, 3.5, '#22c55e', '#14532d', 1, false);
           ctx.save();
           ctx.translate(cxCell, cyCell);
           drawBruiseCracks(ctx, cell.hazard.hp / Math.max(1, cell.hazard.maxHp), 20, 20, '#0f172a');
@@ -274,14 +318,14 @@ export function renderGameScene(
         } else if (cell.hazard.kind === 'frost_floor' || cell.hazard.kind === 'ice_trail') {
           ctx.save();
           ctx.fillStyle = cell.hazard.kind === 'frost_floor' ? 'rgba(56,189,248,0.44)' : 'rgba(186,230,253,0.4)';
-          ctx.fillRect(x + 2, y + 2, CELL_W - 4, CELL_H - 4);
+          ctx.fillRect(x + 2, y + 2, CELL_W - 4, cellH - 4);
           ctx.strokeStyle = '#e0f2fe';
           ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.moveTo(x + 14, y + 22);
           ctx.lineTo(x + 34, y + 12);
-          ctx.moveTo(x + CELL_W - 32, y + CELL_H - 18);
-          ctx.lineTo(x + CELL_W - 12, y + CELL_H - 28);
+          ctx.moveTo(x + CELL_W - 32, y + cellH - 18);
+          ctx.lineTo(x + CELL_W - 12, y + cellH - 28);
           ctx.stroke();
           ctx.restore();
         } else if (cell.hazard.kind === 'rift_portal') {
@@ -297,7 +341,7 @@ export function renderGameScene(
         } else if (cell.hazard.kind === 'coral_spikes') {
           drawShadedCircle(ctx, cxCell, cyCell + 10, 28, 'rgba(251,113,133,0.45)', '#9f1239', 1.8);
         } else if (cell.hazard.kind === 'bridge') {
-          drawRivetedPlate(ctx, x + 6, y + 18, CELL_W - 12, CELL_H - 36, 6, '#92400e', '#451a03', 2.2, '#d97706');
+          drawRivetedPlate(ctx, x + 6, y + 18, CELL_W - 12, cellH - 36, 6, '#92400e', '#451a03', 2.2, '#d97706');
         } else if (cell.hazard.kind === 'sap_puddle') {
           drawShadedCircle(ctx, cxCell, cyCell + 12, 34, 'rgba(245,158,11,0.52)', '#b45309', 1.8);
         } else if (cell.hazard.kind === 'avocado_pit') {
@@ -339,17 +383,17 @@ export function renderGameScene(
   }
 
   // Hover Cell Highlight & Range / Manual Aim Preview
-  if (hover && hover.row >= 0 && hover.row < ROWS && hover.col >= 0 && hover.col < COLS) {
+  if (hover && hover.row >= 0 && hover.row < rows && hover.col >= 0 && hover.col < COLS) {
     const hx = GRID_ORIGIN_X + hover.col * CELL_W;
-    const hy = GRID_ORIGIN_Y + hover.row * CELL_H;
+    const hy = originY + hover.row * cellH;
     const activeAim = hover.aimMode ?? (hover.cobAiming ? 'cob_cannon' : null);
     if (activeAim) {
-      const center = gridToPixel(hover.row, hover.col);
+      const center = simGridToPixel(sim, hover.row, hover.col);
       if (activeAim === 'cob_cannon' || activeAim === 'banana_launcher') {
         const rx = GRID_ORIGIN_X + Math.max(0, hover.col - 1) * CELL_W;
-        const ry = GRID_ORIGIN_Y + Math.max(0, hover.row - 1) * CELL_H;
+        const ry = originY + Math.max(0, hover.row - 1) * cellH;
         const rw = (Math.min(COLS - 1, hover.col + 1) - Math.max(0, hover.col - 1) + 1) * CELL_W;
-        const rh = (Math.min(ROWS - 1, hover.row + 1) - Math.max(0, hover.row - 1) + 1) * CELL_H;
+        const rh = (Math.min(rows - 1, hover.row + 1) - Math.max(0, hover.row - 1) + 1) * cellH;
         ctx.fillStyle = 'rgba(239,68,68,0.24)';
         ctx.fillRect(rx, ry, rw, rh);
         ctx.strokeStyle = '#ef4444';
@@ -366,7 +410,7 @@ export function renderGameScene(
             : activeAim === 'mecha_pea'
             ? 'rgba(34,211,238,0.28)'
             : 'rgba(250,204,21,0.28)';
-        ctx.fillRect(hx, hy, CELL_W, CELL_H);
+        ctx.fillRect(hx, hy, CELL_W, cellH);
         ctx.strokeStyle =
           activeAim === 'cotton_plant'
             ? '#f8fafc'
@@ -378,7 +422,7 @@ export function renderGameScene(
             ? '#22d3ee'
             : '#facc15';
         ctx.lineWidth = 3;
-        ctx.strokeRect(hx + 2, hy + 2, CELL_W - 4, CELL_H - 4);
+        ctx.strokeRect(hx + 2, hy + 2, CELL_W - 4, cellH - 4);
       }
       ctx.beginPath();
       ctx.arc(center.x, center.y, 26, 0, Math.PI * 2);
@@ -391,21 +435,21 @@ export function renderGameScene(
         : hover.canPlace
         ? 'rgba(255,255,255,0.24)'
         : 'rgba(239,68,68,0.25)';
-      ctx.fillRect(hx, hy, CELL_W, CELL_H);
+      ctx.fillRect(hx, hy, CELL_W, cellH);
 
       if (hover.selectedPlant === 'pen_ka' && hover.canPlace) {
         ctx.fillStyle = 'rgba(34,197,94,0.2)';
-        ctx.fillRect(hx, hy - CELL_H, CELL_W, CELL_H * 3);
+        ctx.fillRect(hx, hy - cellH, CELL_W, cellH * 3);
       }
       if (hover.selectedPlant && hover.canPlace) {
         if (hover.selectedPlant === 'celerystalker' && hover.col > 0) {
           ctx.fillStyle = 'rgba(190,242,100,0.2)';
-          ctx.fillRect(hx - CELL_W, hy, CELL_W, CELL_H);
+          ctx.fillRect(hx - CELL_W, hy, CELL_W, cellH);
         }
-        const center = gridToPixel(hover.row, hover.col);
+        const center = simGridToPixel(sim, hover.row, hover.col);
         ctx.save();
         ctx.globalAlpha = 0.58;
-        drawPlantSprite(ctx, hover.selectedPlant, center.x, center.y, 1, {
+        drawAnyPlantSprite(ctx, hover.selectedPlant, center.x, center.y, 1, {
           time: sim.battleTime,
           fullSpan: hover.selectedPlant === 'pen_ka',
           plantCol: hover.col,
@@ -418,13 +462,13 @@ export function renderGameScene(
   // Bespoke 38-world last-line defenses ("Podadoras", cached 2D HD atlas blit)
   for (const m of sim.lawnmowers) {
     if (m.state === 'used' || (m.used && !m.active && m.state !== 'active')) continue;
-    const my = gridToPixel(m.row, 0).y;
-    drawCachedLawnmower(ctx, m.x, my, sim.worldId, quality);
+    const my = simGridToPixel(sim, m.row, 0).y;
+    drawCachedLawnmower(ctx, m.x, my, sim.worldId, m.state === 'active', sim.battleTime, quality);
   }
 
   // Infinut Projectors
   for (const proj of sim.infinutProjectors) {
-    const pt = gridToPixel(proj.row, proj.col);
+    const pt = simGridToPixel(sim, proj.row, proj.col);
     drawRivetedPlate(ctx, pt.x - 18, pt.y + 8, 36, 18, 6, '#0891b2', '#cffafe', 2.2);
     ctx.fillStyle = '#e0f2fe';
     ctx.font = 'bold 11px sans-serif';
@@ -433,10 +477,11 @@ export function renderGameScene(
   }
 
   // Plants (waterPlatform -> inner -> outer) using LRU Sprite Atlas Cache
-  for (let r = 0; r < ROWS; r++) {
+  for (let r = 0; r < rows; r++) {
     for (let c = 0; c < COLS; c++) {
-      const cell = sim.grid[r][c];
-      const pt = gridToPixel(r, c);
+      const cell = sim.grid[r]?.[c];
+      if (!cell) continue;
+      const pt = simGridToPixel(sim, r, c);
       if (cell.waterPlatform) {
         const wp = cell.waterPlatform;
         drawCachedPlantSprite(ctx, wp.id, pt.x, pt.y + 6, 1.02, {
@@ -452,14 +497,14 @@ export function renderGameScene(
           ctx.save();
           ctx.fillStyle = 'rgba(125,211,252,0.16)';
           const rx = GRID_ORIGIN_X + Math.max(0, c - 1) * CELL_W;
-          const ry = GRID_ORIGIN_Y + Math.max(0, r - 1) * CELL_H;
+          const ry = originY + Math.max(0, r - 1) * cellH;
           const rw = (Math.min(COLS - 1, c + 1) - Math.max(0, c - 1) + 1) * CELL_W;
-          const rh = (Math.min(ROWS - 1, r + 1) - Math.max(0, r - 1) + 1) * CELL_H;
+          const rh = (Math.min(rows - 1, r + 1) - Math.max(0, r - 1) + 1) * cellH;
           ctx.fillRect(rx, ry, rw, rh);
           ctx.restore();
         }
         const drawX = p.rushing && p.rushX !== undefined ? p.rushX : p.rolling && p.rollX !== undefined ? p.rollX : pt.x;
-        const drawY = p.id === 'spiky_pinecone' && p.rolling ? gridToPixel(p.row, 0).y : pt.y;
+        const drawY = p.id === 'spiky_pinecone' && p.rolling ? simGridToPixel(sim, p.row, 0).y : pt.y;
         drawCachedPlantSprite(ctx, p.id, drawX, drawY, 1, {
           time: sim.battleTime,
           attackAnim: p.attackAnimTimer > 0 ? Math.min(1, p.attackAnimTimer / 0.25) : 0,
@@ -506,24 +551,24 @@ export function renderGameScene(
   }
 
   for (const g of sim.rushingGuacs) {
-    drawPlantSprite(ctx, 'guacodile', g.x, gridToPixel(g.row, 0).y, 1, { time: sim.battleTime, attackAnim: 0.9 });
+    drawPlantSprite(ctx, 'guacodile', g.x, simGridToPixel(sim, g.row, 0).y, 1, { time: sim.battleTime, attackAnim: 0.9 });
   }
 
   for (const mw of sim.mirageWalls) {
     if (mw.hp <= 0) continue;
-    const pt = gridToPixel(mw.row, mw.col);
+    const pt = simGridToPixel(sim, mw.row, mw.col);
     ctx.save();
     ctx.globalAlpha = 0.6;
     drawRivetedPlate(ctx, pt.x - 16, pt.y - 36, 32, 72, 10, '#38bdf8', '#fef08a', 2.2);
     ctx.restore();
   }
   for (const sh of sim.infinutShields) {
-    const sx = gridToPixel(0, sh.col).x;
-    drawShadedRoundRect(ctx, sx - 12, GRID_ORIGIN_Y + 6, 24, ROWS * CELL_H - 12, 10, 'rgba(34,211,238,0.42)', '#a5f3fc', 3);
+    const sx = simGridToPixel(sim, 0, sh.col).x;
+    drawShadedRoundRect(ctx, sx - 12, originY + 6, 24, rows * cellH - 12, 10, 'rgba(34,211,238,0.42)', '#a5f3fc', 3);
   }
 
   for (const s of sim.tangerineSeeds) {
-    const dest = gridToPixel(s.row, s.col);
+    const dest = simGridToPixel(sim, s.row, s.col);
     const t = Math.max(0, 1 - s.flightTimer / 0.45);
     const sx = s.startX + (dest.x - s.startX) * t;
     const sy = s.startY + (dest.y - s.startY) * t - Math.sin(t * Math.PI) * 45;
@@ -535,14 +580,14 @@ export function renderGameScene(
     ctx.stroke();
   }
   for (const sh of sim.tangerineShells) {
-    const sy = gridToPixel(sh.row, 0).y;
+    const sy = simGridToPixel(sim, sh.row, 0).y;
     drawRibbedFruitBody(ctx, sh.x, sy, 18, 16, '#ea580c', '#431407', 4);
   }
 
   // Zombies sorted by row & x (using LRU Sprite Atlas Cache)
   const sortedZombies = [...sim.zombies].sort((a, b) => a.row - b.row || a.x - b.x);
   for (const z of sortedZombies) {
-    const zy = gridToPixel(z.row, 0).y + z.yOffset;
+    const zy = simGridToPixel(sim, z.row, 0).y + z.yOffset;
     drawCachedZombieSprite(ctx, z.id, z.x, zy, 1, {
       time: sim.battleTime,
       walkPhase: z.walkPhase,
@@ -634,7 +679,14 @@ export function renderGameScene(
   }
 
   renderBattleEffects(ctx, sim, showHealthAndDamage, isPerf);
+  if (renderSettings?.debugMode) {
+    renderDebugOverlay(ctx, sim);
+  }
   ctx.restore();
+
+  if (renderSettings?.debugMode) {
+    renderDebugStatsPanel(ctx, sim, renderSettings.fps ?? 60, viewport);
+  }
 }
 
 export function renderBattleEffects(
@@ -852,6 +904,11 @@ export function renderBattleEffects(
         : 'rgba(168,85,247,0.12)';
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
     ctx.restore();
+  } else if (sim.workshopWeatherKind === 'fog') {
+    ctx.save();
+    ctx.fillStyle = 'rgba(203, 213, 225, 0.28)';
+    ctx.fillRect(GRID_ORIGIN_X + 4 * CELL_W, 0, CANVAS_W - (GRID_ORIGIN_X + 4 * CELL_W), CANVAS_H);
+    ctx.restore();
   }
 
   // Sun Orbs with crisp pointed solar-ray corona (Zero shadowBlur)
@@ -905,7 +962,7 @@ export function renderBattleEffects(
   ctx.textAlign = 'center';
   ctx.font = 'bold 15px sans-serif';
   for (const ft of sim.floatingTexts) {
-    if (!showHealthAndDamage && ft.text.startsWith('-')) continue;
+    if (ft.text.startsWith('-')) continue;
     ctx.save();
     ctx.globalAlpha = Math.max(0, ft.life / ft.maxLife);
     ctx.fillStyle = ft.color;
@@ -923,6 +980,244 @@ export function renderBattleEffects(
     ctx.textAlign = 'center';
     ctx.fillText(sim.flagBannerText, CANVAS_W / 2, 179);
   }
+}
+
+function renderDebugOverlay(ctx: CanvasRenderingContext2D, sim: GameSimulationState): void {
+  const { rows, originY, cellH } = getSimGridMetrics(sim);
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // 1. Cuadrícula del tablero (líneas finas y coordenadas fila,col)
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+  ctx.lineWidth = 1;
+  ctx.font = '10px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  for (let r = 0; r <= rows; r++) {
+    const gy = originY + r * cellH;
+    ctx.beginPath();
+    ctx.moveTo(GRID_ORIGIN_X, gy);
+    ctx.lineTo(GRID_ORIGIN_X + COLS * CELL_W, gy);
+    ctx.stroke();
+  }
+  for (let c = 0; c <= COLS; c++) {
+    const gx = GRID_ORIGIN_X + c * CELL_W;
+    ctx.beginPath();
+    ctx.moveTo(gx, originY);
+    ctx.lineTo(gx, originY + rows * cellH);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.62)';
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < COLS; c++) {
+      ctx.fillText(`${r},${c}`, GRID_ORIGIN_X + c * CELL_W + 4, originY + r * cellH + 3);
+    }
+  }
+
+  // 2. Podadoras (área de activación azul)
+  for (const m of sim.lawnmowers) {
+    if (m.used && m.x > CANVAS_W + 40) continue;
+    const rowY = originY + m.row * cellH + cellH * 0.56;
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+    ctx.fillRect(m.x - 24, rowY - 22, 48, 44);
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(m.x - 24, rowY - 22, 48, 44);
+  }
+
+  // 3. Plantas (caja de colisión verde brillante + área de ataque/alcance verde translúcida)
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const cell = sim.grid[r]?.[c];
+      if (!cell) continue;
+      const layers = [cell.outer, cell.inner, cell.waterPlatform];
+      for (const p of layers) {
+        if (!p || p.hp <= 0) continue;
+        const pos = simGridToPixel(sim, r, c);
+        const px = pos.x;
+        const py = pos.y + 4;
+
+        // Rango de ataque / aura en verde translúcido
+        ctx.save();
+        if (
+          p.id.includes('cherry') ||
+          p.id.includes('jalapeno') ||
+          p.id.includes('bomb') ||
+          p.id.includes('squash') ||
+          p.id.includes('bonk') ||
+          p.id.includes('snap') ||
+          p.id.includes('aura') ||
+          p.id === 'chomper' ||
+          p.id === 'guardian_potato' ||
+          p.id === 'pen_ka'
+        ) {
+          ctx.fillStyle = 'rgba(34, 197, 94, 0.12)';
+          ctx.strokeStyle = 'rgba(74, 222, 128, 0.55)';
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.arc(px, py, CELL_W * 1.1, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else if (!p.id.includes('sunflower') && !p.id.includes('wallnut') && !p.id.includes('tallnut')) {
+          const beamW = Math.max(40, GRID_ORIGIN_X + COLS * CELL_W - px);
+          ctx.fillStyle = 'rgba(34, 197, 94, 0.08)';
+          ctx.fillRect(px + 12, py - 8, beamW, 16);
+          ctx.strokeStyle = 'rgba(74, 222, 128, 0.48)';
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.moveTo(px + 12, py);
+          ctx.lineTo(px + 12 + beamW, py);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = 'rgba(34, 197, 94, 0.10)';
+          ctx.strokeStyle = 'rgba(74, 222, 128, 0.42)';
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.arc(px, py, 34, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Hitbox de colisión/daño de la planta en verde brillante
+        ctx.fillStyle = 'rgba(34, 197, 94, 0.12)';
+        ctx.fillRect(px - 26, py - 34, 52, 66);
+        ctx.strokeStyle = '#22c55e';
+        ctx.lineWidth = 1.7;
+        ctx.strokeRect(px - 26, py - 34, 52, 66);
+        ctx.fillStyle = '#22c55e';
+        ctx.beginPath();
+        ctx.arc(px, py, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // 4. Zombis (hitbox roja exacta + punto base/pies en rojo)
+  for (const z of sim.zombies) {
+    if (z.isDead) continue;
+    const rowY = originY + z.row * cellH + cellH * 0.58;
+    const zy = rowY + (z.flyingHeight ? -26 : 0);
+    const hbScale = z.customHitboxScale ?? 1;
+    const bw = Math.max(32, 52 * z.scale * hbScale);
+    const bh = Math.max(54, 86 * z.scale * hbScale);
+    const bx = z.x - bw * 0.5;
+    const by = zy + 28 - bh;
+
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.11)';
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 1.8;
+    ctx.strokeRect(bx, by, bw, bh);
+
+    // Línea base y coordenada exacta de pies
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(z.x - 10, rowY);
+    ctx.lineTo(z.x + 10, rowY);
+    ctx.moveTo(z.x, rowY - 8);
+    ctx.lineTo(z.x, rowY + 8);
+    ctx.stroke();
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.arc(z.x, rowY, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 5. Proyectiles (contorno amarillo + vector de velocidad/dirección cian)
+  for (const pr of sim.projectiles) {
+    const r = pr.isLobbed ? 13 : 9;
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(pr.x, pr.y, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const vx = pr.vx ?? 360;
+    const vy = pr.vy ?? 0;
+    const mag = Math.hypot(vx, vy) || 1;
+    const dx = (vx / mag) * 24;
+    const dy = (vy / mag) * 24;
+    ctx.strokeStyle = '#22d3ee';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(pr.x, pr.y);
+    ctx.lineTo(pr.x + dx, pr.y + dy);
+    ctx.stroke();
+  }
+
+  // 6. Soles (dorado) y Monedas (azul cielo)
+  for (const s of sim.suns) {
+    if (s.collected) continue;
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, 38, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (const coin of sim.coins) {
+    if (coin.collected) continue;
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(coin.x, coin.y, 34, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function renderDebugStatsPanel(
+  ctx: CanvasRenderingContext2D,
+  sim: GameSimulationState,
+  fps: number,
+  viewport?: CanvasViewport,
+): void {
+  const { rows } = getSimGridMetrics(sim);
+  let plantCount = 0;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const cell = sim.grid[r]?.[c];
+      if (!cell) continue;
+      if (cell.outer && cell.outer.hp > 0) plantCount++;
+      if (cell.inner && cell.inner.hp > 0) plantCount++;
+      if (cell.waterPlatform && cell.waterPlatform.hp > 0) plantCount++;
+    }
+  }
+  let zombieCount = 0;
+  for (let i = 0; i < sim.zombies.length; i++) {
+    if (!sim.zombies[i].isDead) zombieCount++;
+  }
+
+  const vh = viewport?.viewH ?? CANVAS_H;
+  const text = `TÉCNICO (F3/F4) | FPS: ${Math.max(0, Math.round(fps))} | Plantas: ${plantCount} | Zombis: ${zombieCount} | Proy: ${sim.projectiles.length} | Motor: ${
+    sim.phase === 'paused' ? 'PAUSA' : `${sim.simulationSpeed}x`
+  }`;
+
+  ctx.save();
+  ctx.font = 'bold 11px "JetBrains Mono", monospace';
+  const tw = ctx.measureText(text).width;
+  const px = 12;
+  const py = Math.max(8, vh - 34);
+  ctx.fillStyle = 'rgba(9, 13, 22, 0.84)';
+  ctx.strokeStyle = 'rgba(34, 211, 238, 0.72)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.roundRect(px, py, tw + 16, 24, 6);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#a5f3fc';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, px + 8, py + 12.5);
+  ctx.restore();
 }
 
 export interface CrazyDaveReactionState {
@@ -1188,19 +1483,19 @@ export function renderTitleBackdrop(
   ctx.fillStyle = '#14532d';
   ctx.fillRect(0, groundY + 66, width, 34);
 
-  // LIVE MINI-GAMEPLAY BATTLE ON THE LAWN (works identically on PC & Mobile!)
-  const sc = Math.max(0.68, Math.min(1.25, width / 960));
-  const laneY = groundY + (height - groundY) * 0.44;
-  const sunX = width * (isCompact ? 0.50 : 0.55);
-  const pea1X = width * (isCompact ? 0.59 : 0.63);
-  const pea2X = width * (isCompact ? 0.68 : 0.71);
-  const zombieStart = width * 0.96;
-  const zombieEnd = width * (isCompact ? 0.74 : 0.77);
+  // LIVE MINI-GAMEPLAY BATTLE STRICTLY IN RIGHT THIRD COLUMN (clear on PC & Mobile Landscape!)
+  const sc = Math.max(0.56, Math.min(1.12, (width * 0.34) / 360));
+  const laneY = groundY + (height - groundY) * 0.48;
+  const sunX = width * 0.675;
+  const pea1X = width * 0.745;
+  const pea2X = width * 0.815;
+  const zombieStart = width * 0.975;
+  const zombieEnd = width * 0.86;
 
   const cycleLen = 6.0;
   const zProgress = (time % cycleLen) / cycleLen;
   const z1X = zombieStart - (zombieStart - zombieEnd) * zProgress;
-  const z2X = zombieStart + 70 * sc - (zombieStart - zombieEnd) * ((time + 2.8) % cycleLen / cycleLen);
+  const z2X = zombieStart + 42 * sc - (zombieStart - zombieEnd) * ((time + 2.8) % cycleLen / cycleLen);
 
   // Continuous Pea Firing Loop every 1.15s
   const shootPeriod = 1.15;

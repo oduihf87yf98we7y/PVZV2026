@@ -410,6 +410,9 @@ export function TutorialBoard({
     let raf = 0;
     let lastTs = performance.now();
     let hudAccum = 0;
+    let fpsAccum = 0;
+    let fpsFrames = 0;
+    let currentFps = 60;
 
     const syncCanvasBackingSize = (activeDpr: number) => {
       const vp = computeCanvasViewport(
@@ -432,6 +435,13 @@ export function TutorialBoard({
     const loop = (now: number) => {
       const rawDt = Math.min(0.1, (now - lastTs) / 1000);
       lastTs = now;
+      fpsAccum += rawDt;
+      fpsFrames += 1;
+      if (fpsAccum >= 0.25) {
+        currentFps = Math.round(fpsFrames / fpsAccum);
+        fpsAccum = 0;
+        fpsFrames = 0;
+      }
       const sim = simRef.current;
       const tut = tutRef.current;
 
@@ -527,6 +537,8 @@ export function TutorialBoard({
             screenShake: curSettings.screenShake,
             showHealthAndDamage: curSettings.showHealthAndDamage,
             quality: curSettings.quality,
+            debugMode: curSettings.debugMode,
+            fps: currentFps,
           },
           vp,
         );

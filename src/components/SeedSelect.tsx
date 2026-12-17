@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { ArrowLeft, Bookmark, Lock, Moon, Play, Sun, Sunset, Wind } from 'lucide-react';
 import { useI18n } from '../game/i18n';
-import { PLANT_ORDER, PLANTS_DB } from '../game/plantsData';
+import { PLANT_ORDER } from '../game/plantsData';
 import { LevelConfig, PlantId } from '../game/types';
 import { useDeviceMode } from '../game/useDeviceMode';
+import { resolvePlantDef } from '../game/workshopData';
 import { ALL_ENEMIES_DB } from '../game/zombiesData';
 import { PlantThumb, ZombieThumb } from './SpriteThumb';
 
@@ -30,7 +31,7 @@ export function SeedSelect({
   const device = useDeviceMode();
   const isLockedMode = level.levelMode === 'locked_loaded' && Boolean(level.lockedDeck?.length);
   const isConveyorMode = level.levelMode === 'conveyor';
-  const effectiveLimit = Math.min(maxSlots, 9, isLockedMode ? level.lockedDeck!.length : unlockedPlants.length);
+  const effectiveLimit = Math.max(1, Math.min(maxSlots, 9, isLockedMode ? level.lockedDeck!.length : unlockedPlants.length));
 
   const defaultDeck = (): PlantId[] => {
     if (isLockedMode && level.lockedDeck) {
@@ -93,7 +94,7 @@ export function SeedSelect({
 
   const visiblePlants = PLANT_ORDER.filter((id) => {
     if (!filterText.trim()) return true;
-    const def = PLANTS_DB[id];
+    const def = resolvePlantDef(id);
     const q = filterText.toLowerCase();
     return def.name.toLowerCase().includes(q) || def.role.toLowerCase().includes(q);
   });
@@ -253,9 +254,9 @@ export function SeedSelect({
                         </div>
                       );
                     }
-                    const def = PLANTS_DB[pid];
+                    const def = resolvePlantDef(pid);
                     const isIm = pid === 'imitater';
-                    const effDef = isIm ? PLANTS_DB[imitaterTargetId] : def;
+                    const effDef = isIm ? resolvePlantDef(imitaterTargetId) : def;
                     return (
                       <div key={`${pid}-${idx}`} className="relative">
                         <button
@@ -304,7 +305,7 @@ export function SeedSelect({
                 </div>
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
                 {visiblePlants.map((id) => {
-                  const def = PLANTS_DB[id];
+                  const def = resolvePlantDef(id);
                   const unlocked = unlockedPlants.includes(id);
                   const selected = deck.includes(id);
 
@@ -399,7 +400,7 @@ export function SeedSelect({
               {unlockedPlants
                 .filter((id) => id !== 'imitater')
                 .map((id) => {
-                  const def = PLANTS_DB[id];
+                  const def = resolvePlantDef(id);
                   const active = imitaterTargetId === id;
                   return (
                     <button

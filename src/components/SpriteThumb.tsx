@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { drawPlantSprite, drawZombieSprite } from '../game/renderer';
+import { drawAnyPlantSprite, drawAnyZombieSprite } from '../game/renderCache';
 import { EnemyId, PlantId } from '../game/types';
-import { ALL_ENEMIES_DB } from '../game/zombiesData';
+import { resolveEnemyDef } from '../game/workshopData';
 
 export function PlantThumb({
   plantId,
@@ -28,7 +28,7 @@ export function PlantThumb({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size, size);
-    drawPlantSprite(ctx, plantId, size / 2, size / 2 + 3, size / 58, {
+    drawAnyPlantSprite(ctx, plantId, size / 2, size / 2 + 3, size / 58, {
       time: 0.3 + (staggerIndex % 7) * 0.25,
       armed: true,
       hidden: false,
@@ -81,12 +81,12 @@ export function ZombieThumb({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size, size);
-    const def = ALL_ENEMIES_DB[enemyId];
+    const def = resolveEnemyDef(enemyId);
     const isBoss = Boolean(def?.isZomboss || enemyId === 'zomboss_mecha');
     const isGarg = Boolean(def?.isGargantuar);
     const thumbScale = isBoss ? size / 148 : isGarg ? size / 96 : size / 70;
     const thumbY = isBoss ? size / 2 + size * 0.14 : size / 2 + size * 0.12;
-    drawZombieSprite(ctx, enemyId, size / 2 + 1, thumbY, thumbScale, {
+    drawAnyZombieSprite(ctx, enemyId, size / 2 + 1, thumbY, thumbScale, {
       time: 0.4 + (staggerIndex % 7) * 0.25,
       hasArmor: (def?.armorHp ?? 0) > 0,
       armorRatio: 1,

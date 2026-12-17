@@ -17,6 +17,7 @@ import {
   Volume2,
   VolumeX,
   WifiOff,
+  Wrench,
 } from 'lucide-react';
 import { soundEngine } from '../game/audio';
 import { useI18n } from '../game/i18n';
@@ -51,6 +52,7 @@ interface TitleScreenProps {
   onOpenDailyStreak: () => void;
   onOpenAlmanac: () => void;
   onOpenZombBox: () => void;
+  onOpenWorkshop: () => void;
   onStartTutorial: () => void;
   onOpenOptions: () => void;
 }
@@ -88,6 +90,7 @@ export function TitleScreen({
   onOpenDailyStreak,
   onOpenAlmanac,
   onOpenZombBox,
+  onOpenWorkshop,
   onStartTutorial,
   onOpenOptions,
 }: TitleScreenProps) {
@@ -95,18 +98,36 @@ export function TitleScreen({
   const { t } = useI18n();
   const device = useDeviceMode();
   const [portalAbsorbing, setPortalAbsorbing] = useState(false);
+  const portalTimerRef = useRef<number | null>(null);
+  const portalBusyRef = useRef(false);
+
+  useEffect(() => {
+    portalBusyRef.current = false;
+    setPortalAbsorbing(false);
+    return () => {
+      if (portalTimerRef.current !== null) {
+        window.clearTimeout(portalTimerRef.current);
+        portalTimerRef.current = null;
+      }
+      portalBusyRef.current = false;
+    };
+  }, []);
 
   const launchCampaignThroughPortal = () => {
-    if (portalAbsorbing) return;
+    if (portalBusyRef.current) return;
+    portalBusyRef.current = true;
     setPortalAbsorbing(true);
     try {
       soundEngine.playPlantFood();
     } catch {
       // Ignore autoplay lock
     }
-    window.setTimeout(() => {
+    portalTimerRef.current = window.setTimeout(() => {
+      portalTimerRef.current = null;
+      portalBusyRef.current = false;
+      setPortalAbsorbing(false);
       onPlayCampaign();
-    }, 780);
+    }, 240);
   };
 
   useEffect(() => {
@@ -217,19 +238,19 @@ export function TitleScreen({
   );
 
   const CampaignPortal = ({ compact = false }: { compact?: boolean }) => {
-    const outerSize = compact ? 'h-44 w-44 sm:h-48 sm:w-48' : 'h-60 w-60 lg:h-72 lg:w-72';
+    const outerSize = compact ? 'h-36 w-36 sm:h-44 sm:w-44' : 'h-56 w-56 lg:h-68 lg:w-68';
     return (
       <div className="relative flex flex-col items-center justify-center">
         {/* Bright Festive Title Above Portal */}
-        <div className="mb-1.5 sm:mb-2.5 text-center pointer-events-none select-none">
+        <div className="mb-1 sm:mb-2 text-center pointer-events-none select-none">
           <div
             className={`font-display font-extrabold tracking-wide text-transparent bg-clip-text bg-gradient-to-b from-white via-cyan-100 to-sky-300 drop-shadow-[0_3px_12px_rgba(34,211,238,0.85)] ${
-              compact ? 'text-xl sm:text-2xl' : 'text-2xl sm:text-3xl lg:text-4xl'
+              compact ? 'text-base sm:text-xl' : 'text-2xl sm:text-3xl lg:text-4xl'
             }`}
           >
             JUGAR CAMPAÑA
           </div>
-          <div className="text-[11px] sm:text-xs font-bold text-cyan-200/95 font-mono-nums drop-shadow-[0_1px_6px_rgba(8,145,178,0.9)]">
+          <div className="text-[10px] sm:text-xs font-bold text-cyan-200/95 font-mono-nums drop-shadow-[0_1px_6px_rgba(8,145,178,0.9)]">
             {t('levelsCount')} · 38 Mundos
           </div>
         </div>
@@ -409,51 +430,78 @@ export function TitleScreen({
           </div>
         </header>
 
-        {/* Balanced Hub: Neat Left Utility Column + Central Giant Cyan Portal */}
-        <main className="my-auto grid w-full max-w-6xl mx-auto grid-cols-1 items-center gap-4 sm:grid-cols-12">
-          {/* Left Balanced Utility Column */}
+        {/* Explicit 3-Column Hub (PC & Mobile Landscape): Left Controls | Center Portal | Right Live Garden */}
+        <main className="my-auto grid w-full max-w-[1440px] mx-auto grid-cols-12 items-center gap-2 sm:gap-4">
+          {/* Column 1 (Left): Neat Scrollable Tools & Modes Panel including EL TALLER */}
           <nav
             aria-label="Menú principal"
-            className="order-2 sm:order-1 sm:col-span-5 lg:col-span-4 flex flex-col gap-2 rounded-2xl border border-stone-700/60 bg-stone-950/65 p-2.5 sm:p-3.5 backdrop-blur-md shadow-2xl"
+            className={`col-span-5 sm:col-span-4 flex flex-col gap-1.5 sm:gap-2 rounded-2xl border border-amber-700/45 bg-stone-950/72 backdrop-blur-md shadow-2xl overflow-y-auto ${
+              device.isMobileUI ? 'max-h-[calc(100dvh-100px)] p-2' : 'max-h-[calc(100dvh-130px)] p-3.5'
+            }`}
           >
             <button
               type="button"
-              onClick={onOpenZombBox}
-              className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border-2 border-amber-400/75 bg-amber-500 px-3.5 py-2 text-left text-sm font-bold text-stone-950 shadow-md hover:bg-amber-400 cursor-pointer"
+              data-testid="open-workshop-btn"
+              onClick={onOpenWorkshop}
+              className={`flex items-center justify-between gap-1.5 rounded-xl border-2 border-amber-300/80 bg-gradient-to-r from-amber-600 via-orange-500 to-amber-500 px-3 py-1.5 text-left font-bold text-stone-950 shadow-[0_4px_16px_rgba(245,158,11,0.35)] hover:brightness-110 cursor-pointer ${
+                device.isMobileUI ? 'min-h-[38px] text-xs' : 'min-h-[44px] text-sm'
+              }`}
             >
-              <span className="flex items-center gap-2 font-display whitespace-nowrap">
+              <span className="flex items-center gap-1.5 font-display whitespace-nowrap">
+                <Wrench className="h-4 w-4 shrink-0" />
+                EL TALLER
+              </span>
+              <span className="rounded-md bg-stone-950/20 px-1.5 py-0.5 text-[10px] font-extrabold text-stone-950">
+                Crear
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenZombBox}
+              className={`flex items-center justify-between gap-1.5 rounded-xl border border-amber-400/70 bg-amber-500/95 px-3 py-1.5 text-left font-bold text-stone-950 shadow-md hover:bg-amber-400 cursor-pointer ${
+                device.isMobileUI ? 'min-h-[36px] text-xs' : 'min-h-[42px] text-sm'
+              }`}
+            >
+              <span className="flex items-center gap-1.5 font-display whitespace-nowrap">
                 <FlaskConical className="h-4 w-4 shrink-0" />
                 {t('zombBoxTitle')}
               </span>
-              <span className="text-[11px] font-bold text-stone-900 font-mono-nums">Sandbox ∞</span>
+              <span className="text-[10px] sm:text-[11px] font-bold text-stone-900 font-mono-nums">Sandbox ∞</span>
             </button>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
               <button
                 type="button"
                 data-testid="open-shop-btn"
                 onClick={onOpenShop}
-                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-amber-500/60 bg-amber-950/80 px-2.5 py-2 text-xs font-bold text-amber-200 hover:bg-amber-900/80 cursor-pointer"
+                className={`flex items-center justify-center gap-1 rounded-xl border border-amber-500/60 bg-amber-950/80 px-2 py-1.5 text-[11px] sm:text-xs font-bold text-amber-200 hover:bg-amber-900/80 cursor-pointer ${
+                  device.isMobileUI ? 'min-h-[36px]' : 'min-h-[42px]'
+                }`}
               >
-                <ShoppingBag className="h-4 w-4 text-amber-300 shrink-0" />
+                <ShoppingBag className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-300 shrink-0" />
                 <span className="truncate">{device.isMobileUI ? t('shopShort') : t('crazyDaveShop')}</span>
               </button>
 
               <button
                 type="button"
                 onClick={onOpenAlmanac}
-                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-emerald-500/50 bg-stone-900/90 px-2.5 py-2 text-xs font-bold text-stone-100 hover:bg-stone-800 cursor-pointer"
+                className={`flex items-center justify-center gap-1 rounded-xl border border-emerald-500/50 bg-stone-900/90 px-2 py-1.5 text-[11px] sm:text-xs font-bold text-stone-100 hover:bg-stone-800 cursor-pointer ${
+                  device.isMobileUI ? 'min-h-[36px]' : 'min-h-[42px]'
+                }`}
               >
-                <BookOpen className="h-4 w-4 text-amber-400 shrink-0" />
+                <BookOpen className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-400 shrink-0" />
                 <span className="truncate">{t('almanac')}</span>
               </button>
 
               <button
                 type="button"
                 onClick={onOpenWorldMap}
-                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900/90 px-2.5 py-2 text-xs font-semibold text-stone-100 hover:bg-stone-800 cursor-pointer"
+                className={`flex items-center justify-center gap-1 rounded-xl border border-stone-700 bg-stone-900/90 px-2 py-1.5 text-[11px] sm:text-xs font-semibold text-stone-100 hover:bg-stone-800 cursor-pointer ${
+                  device.isMobileUI ? 'min-h-[36px]' : 'min-h-[42px]'
+                }`}
               >
-                <Compass className="h-4 w-4 text-emerald-400 shrink-0" />
+                <Compass className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-400 shrink-0" />
                 <span className="truncate">{t('worldMap')}</span>
               </button>
 
@@ -461,9 +509,11 @@ export function TitleScreen({
                 type="button"
                 data-testid="open-daily-btn"
                 onClick={onOpenDailyStreak}
-                className="relative flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-emerald-500/50 bg-emerald-950/80 px-2.5 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-900/80 cursor-pointer"
+                className={`relative flex items-center justify-center gap-1 rounded-xl border border-emerald-500/50 bg-emerald-950/80 px-2 py-1.5 text-[11px] sm:text-xs font-bold text-emerald-200 hover:bg-emerald-900/80 cursor-pointer ${
+                  device.isMobileUI ? 'min-h-[36px]' : 'min-h-[42px]'
+                }`}
               >
-                <CalendarCheck2 className="h-4 w-4 text-emerald-300 shrink-0" />
+                <CalendarCheck2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-300 shrink-0" />
                 <span className="truncate">{t('dailyStreak')}</span>
                 {canClaimDaily && (
                   <span
@@ -474,34 +524,38 @@ export function TitleScreen({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
               <button
                 type="button"
                 data-testid="open-tutorial-btn"
                 onClick={onStartTutorial}
-                className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-amber-400/50 bg-stone-900/90 px-2.5 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-950/60 cursor-pointer"
+                className={`flex items-center justify-center gap-1 rounded-xl border border-amber-400/50 bg-stone-900/90 px-2 py-1.5 text-[11px] sm:text-xs font-bold text-amber-200 hover:bg-amber-950/60 cursor-pointer ${
+                  device.isMobileUI ? 'min-h-[34px]' : 'min-h-[40px]'
+                }`}
               >
-                <GraduationCap className="h-4 w-4 text-amber-300 shrink-0" />
-                <span className="truncate">Tutorial (3 Nv.)</span>
+                <GraduationCap className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-300 shrink-0" />
+                <span className="truncate">Tutorial</span>
               </button>
 
               <button
                 type="button"
                 data-testid="open-settings-btn"
                 onClick={onOpenOptions}
-                className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900/90 px-2.5 py-1.5 text-xs font-semibold text-stone-100 hover:bg-stone-800 cursor-pointer"
+                className={`flex items-center justify-center gap-1 rounded-xl border border-stone-700 bg-stone-900/90 px-2 py-1.5 text-[11px] sm:text-xs font-semibold text-stone-100 hover:bg-stone-800 cursor-pointer ${
+                  device.isMobileUI ? 'min-h-[34px]' : 'min-h-[40px]'
+                }`}
               >
-                <Settings className="h-4 w-4 text-stone-300 shrink-0" />
+                <Settings className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-stone-300 shrink-0" />
                 <span className="truncate">{t('settings')}</span>
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
               <button
                 type="button"
                 data-testid="open-save-backup-btn"
                 onClick={onOpenSaveBackup}
-                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-sky-400/45 bg-stone-900/90 px-2.5 py-1.5 text-[11px] font-bold text-sky-200 hover:bg-sky-950/70 cursor-pointer"
+                className="flex min-h-[34px] items-center justify-center gap-1 rounded-xl border border-sky-400/45 bg-stone-900/90 px-2 py-1 text-[10px] sm:text-[11px] font-bold text-sky-200 hover:bg-sky-950/70 cursor-pointer"
               >
                 <FileJson className="h-3.5 w-3.5 text-sky-400 shrink-0" />
                 <span className="truncate">Respaldo</span>
@@ -511,7 +565,7 @@ export function TitleScreen({
                 type="button"
                 data-testid="open-mobile-qr-btn"
                 onClick={onOpenMobileQr}
-                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-emerald-400/45 bg-stone-900/90 px-2.5 py-1.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-950/70 cursor-pointer"
+                className="flex min-h-[34px] items-center justify-center gap-1 rounded-xl border border-emerald-400/45 bg-stone-900/90 px-2 py-1 text-[10px] sm:text-[11px] font-bold text-emerald-200 hover:bg-emerald-950/70 cursor-pointer"
               >
                 <Smartphone className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
                 <QrCode className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
@@ -527,15 +581,15 @@ export function TitleScreen({
             />
           </nav>
 
-          {/* Center Dominant Focal Anchor: Animated Cyan Campaign Portal */}
-          <section className="order-1 sm:order-2 sm:col-span-7 lg:col-span-5 flex flex-col items-center justify-center py-1">
+          {/* Column 2 (Center): Giant Animated Cyan Campaign Portal */}
+          <section className="col-span-4 flex flex-col items-center justify-center py-1">
             <CampaignPortal compact={device.isMobileUI} />
           </section>
 
-          {/* Right Spacer on Wide Desktop so Lawn Battle shines clearly */}
-          <div className="hidden lg:flex lg:col-span-3 flex-col items-end justify-end self-end pb-2 pointer-events-none">
-            <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-stone-950/60 px-3 py-1.5 text-xs font-medium text-emerald-200 backdrop-blur-sm">
-              <Sparkles className="h-3.5 w-3.5 text-emerald-300" />
+          {/* Column 3 (Right): Unobstructed Live Mini-Battle Lawn Window */}
+          <div className="col-span-3 sm:col-span-4 flex flex-col items-end justify-end self-end pb-1 pointer-events-none">
+            <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-stone-950/60 px-2.5 py-1 text-[10px] sm:text-xs font-medium text-emerald-200 backdrop-blur-sm">
+              <Sparkles className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-emerald-300" />
               <span>Jardín en vivo</span>
             </div>
           </div>
