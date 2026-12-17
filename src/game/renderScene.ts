@@ -4,7 +4,9 @@ import {
   drawCachedLawnmower,
   drawCachedPlantSprite,
   drawCachedZombieSprite,
+  getOrDecodeWorkshopBitmap,
 } from './renderCache';
+import { getWorkshopPlant, getWorkshopSpriteDataUrl, isWorkshopPlantId } from './workshopData';
 import { drawPlantSprite } from './renderPlants';
 import {
   HoverInfo,
@@ -55,13 +57,23 @@ export function renderGameScene(
     const { viewW, viewH, offsetX, offsetY } = viewport;
     const horizonScreenY = offsetY + originY + 8;
 
+    const effTod = sim.workshopTimeOfDay ?? sim.timeOfDay;
     // Seamless full-bleed ground base (no black bars anywhere)
-    ctx.fillStyle = sim.timeOfDay === 'night' ? darkenHex(th.rightMarginCol, 0.35) : th.rightMarginCol;
+    ctx.fillStyle = effTod === 'night' || effTod === 'storm' ? darkenHex(th.rightMarginCol, 0.35) : th.rightMarginCol;
     ctx.fillRect(0, 0, viewW, viewH);
 
     // Seamless full-bleed sky gradient across entire extended viewport
     const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonScreenY);
-    if (sim.timeOfDay === 'night' && th.celestial === 'sun') {
+    if (effTod === 'sunset') {
+      skyGrad.addColorStop(0, '#3b0764');
+      skyGrad.addColorStop(0.48, '#db2777');
+      skyGrad.addColorStop(0.82, '#f97316');
+      skyGrad.addColorStop(1, '#fde047');
+    } else if (effTod === 'storm') {
+      skyGrad.addColorStop(0, '#090d16');
+      skyGrad.addColorStop(0.55, '#1e293b');
+      skyGrad.addColorStop(1, '#334155');
+    } else if (effTod === 'night' && th.celestial === 'sun') {
       skyGrad.addColorStop(0, '#070a19');
       skyGrad.addColorStop(0.6, darkenHex(th.skyMid, 0.55));
       skyGrad.addColorStop(1, darkenHex(th.skyBot, 0.45));
@@ -695,9 +707,9 @@ export function renderBattleEffects(
   showHealthAndDamage = true,
   isPerf = false,
 ): void {
-  // Sculpted Projectiles with Custom Geometry
+  // Sculpted Projectiles with Custom Geometry & Custom Sprites
   for (const pr of sim.projectiles) {
-    const col =
+    const baseCol =
       pr.kind === 'goo' || pr.kind === 'shadow_orb' || pr.kind === 'spectral_seed' || pr.kind === 'belladonna_berry'
         ? pr.damage >= 35
           ? '#67e8f9'
@@ -743,21 +755,57 @@ export function renderBattleEffects(
         ? '#f8fafc'
         : '#4ade80';
 
+    const col = pr.customColor || baseCol;
+    const pScale = pr.customScale ?? 1;
     const speedMag = Math.hypot(pr.vx, pr.vy) || 1;
     const tx = -(pr.vx / speedMag) * 14;
     const ty = -(pr.vy / speedMag) * 14;
+
+    const trailCol =
+      pr.customTrail === 'fire'
+        ? '#f97316'
+        : pr.customTrail === 'ice'
+        ? '#38bdf8'
+        : pr.customTrail === 'stars'
+        ? '#fde047'
+        : pr.customTrail === 'poison'
+        ? '#a855f7'
+        : pr.customTrail === 'electric'
+        ? '#22d3ee'
+        : col;
+
     ctx.save();
-    ctx.globalAlpha = 0.35;
-    drawShadedCircle(ctx, pr.x + tx, pr.y + ty, 4.5, col, 'transparent', 0, false);
-    ctx.globalAlpha = 0.18;
-    drawShadedCircle(ctx, pr.x + tx * 2, pr.y + ty * 2, 3, col, 'transparent', 0, false);
+    ctx.globalAlpha = pr.customTrail && pr.customTrail !== 'none' ? 0.52 : 0.35;
+    drawShadedCircle(ctx, pr.x + tx, pr.y + ty, 4.5 * pScale, trailCol, 'transparent', 0, false);
+    ctx.globalAlpha = pr.customTrail && pr.customTrail !== 'none' ? 0.32 : 0.18;
+    drawShadedCircle(ctx, pr.x + tx * 2, pr.y + ty * 2, 3 * pScale, trailCol, 'transparent', 0, false);
     ctx.restore();
 
-    drawContactShadow(ctx, pr.x, pr.y + 18, 7, 3);
+    drawContactShadow(ctx, pr.x, pr.y + 18, 7 * pScale, 3);
+
+    const customUrl = pr.customSpriteRef
+      ? pr.customSpriteRef.startsWith('data:')
+        ? pr.customSpriteRef
+        : getWorkshopSpriteDataUrl(pr.customSpriteRef)
+      : undefined;
+    const customBmp = customUrl ? getOrDecodeWorkshopBitmap(pr.customSpriteRef!, customUrl) : null;
+
+    if (customBmp && customBmp.status === 'ready') {
+      const sz = 28 * pScale;
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.translate(pr.x, pr.y);
+      ctx.rotate(pr.spinAngle ?? 0);
+      ctx.drawImage(customBmp.img, -sz / 2, -sz / 2, sz, sz);
+      ctx.restore();
+      continue;
+    }
+
     if (pr.kind === 'boomerang' || pr.kind === 'artichoke_leaf' || pr.kind === 'agave_boomerang') {
       ctx.save();
       ctx.translate(pr.x, pr.y);
-      ctx.rotate(sim.battleTime * 16);
+      ctx.scale(pScale, pScale);
+      ctx.rotate((pr.spinAngle ?? 0) || sim.battleTime * 16);
       ctx.beginPath();
       ctx.moveTo(-11, 4);
       ctx.quadraticCurveTo(0, -10, 11, 4);
@@ -772,7 +820,8 @@ export function renderBattleEffects(
     } else if (pr.kind === 'star' || pr.kind === 'roto_shot' || pr.kind === 'thistle_down') {
       ctx.save();
       ctx.translate(pr.x, pr.y);
-      ctx.rotate(sim.battleTime * 9);
+      ctx.scale(pScale, pScale);
+      ctx.rotate((pr.spinAngle ?? 0) || sim.battleTime * 9);
       ctx.fillStyle = col;
       ctx.strokeStyle = darkenHex(col, 0.38);
       ctx.lineWidth = 1.6;
@@ -790,20 +839,21 @@ export function renderBattleEffects(
     } else if (pr.kind === 'fire_pea' || pr.kind === 'blue_fire_pea' || pr.kind === 'ember' || pr.kind === 'chili_flame') {
       ctx.save();
       ctx.translate(pr.x, pr.y);
-      ctx.rotate(-Math.PI / 2);
+      ctx.scale(pScale, pScale);
+      ctx.rotate(-Math.PI / 2 + (pr.spinAngle ?? 0));
       drawFlameTongue(
         ctx,
         0,
         0,
         9,
         18,
-        pr.kind === 'blue_fire_pea' ? '#38bdf8' : '#f97316',
+        pr.customColor || (pr.kind === 'blue_fire_pea' ? '#38bdf8' : '#f97316'),
         pr.kind === 'blue_fire_pea' ? '#e0f2fe' : '#fde047',
         pr.kind === 'blue_fire_pea' ? '#0284c7' : '#9a3412',
       );
       ctx.restore();
     } else if (pr.kind === 'melon' || pr.kind === 'winter_melon' || pr.kind === 'pineapple' || pr.kind === 'zucchini') {
-      drawRibbedFruitBody(ctx, pr.x, pr.y, 12, 10, col, darkenHex(col, 0.42), 3);
+      drawRibbedFruitBody(ctx, pr.x, pr.y, 12 * pScale, 10 * pScale, col, darkenHex(col, 0.42), 3);
     } else if (
       pr.kind === 'cactus_spine' ||
       pr.kind === 'cactus_needle' ||
@@ -814,16 +864,16 @@ export function renderBattleEffects(
       pr.kind === 'splinter_bamboo' ||
       pr.kind === 'iron_thistle'
     ) {
-      drawPointedPetal(ctx, pr.x - 9, pr.y, Math.PI / 2, 20, 4.5, col, darkenHex(col, 0.4), '#ffffff', 1.4);
+      drawPointedPetal(ctx, pr.x - 9 * pScale, pr.y, Math.PI / 2, 20 * pScale, 4.5 * pScale, col, darkenHex(col, 0.4), '#ffffff', 1.4);
     } else {
       const radius =
-        pr.kind === 'giant_coconut'
+        (pr.kind === 'giant_coconut'
           ? 15
           : pr.kind === 'electric_orb' || pr.kind === 'pomegranate' || (pr.kind === 'spectral_seed' && pr.damage >= 35)
           ? 11
           : pr.kind === 'kaboom_berry' || pr.kind === 'holly_berry' || pr.kind === 'pitaya_orb' || pr.kind === 'prickly_tuna' || pr.kind === 'acid_glob'
           ? 9
-          : 7.5;
+          : 7.5) * pScale;
       drawShadedCircle(ctx, pr.x, pr.y, radius, col, darkenHex(col, 0.38), 1.8);
     }
   }
@@ -904,10 +954,69 @@ export function renderBattleEffects(
         : 'rgba(168,85,247,0.12)';
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
     ctx.restore();
-  } else if (sim.workshopWeatherKind === 'fog') {
+  }
+
+  // Deterministic 60 FPS Mini-World Weather Particles & Fog Layers
+  const wp = sim.workshopWeatherParticle;
+  const fogDensity = sim.workshopFogDensity ?? (sim.workshopWeatherKind === 'fog' ? 0.55 : 0);
+  const effectiveBlackout = (sim.blackoutFogTimer ?? 0) > 0;
+  if (wp && wp !== 'sunny') {
+    const t = sim.battleTime;
+    const count = isPerf ? 28 : 56;
     ctx.save();
-    ctx.fillStyle = 'rgba(203, 213, 225, 0.28)';
-    ctx.fillRect(GRID_ORIGIN_X + 4 * CELL_W, 0, CANVAS_W - (GRID_ORIGIN_X + 4 * CELL_W), CANVAS_H);
+    if (wp === 'rain') {
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.55)';
+      ctx.lineWidth = 1.6;
+      for (let i = 0; i < count; i++) {
+        const px = ((i * 97 + t * 240) % (CANVAS_W + 80)) - 40;
+        const py = ((i * 61 + t * 620) % (CANVAS_H + 80)) - 40;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px - 8, py + 18);
+        ctx.stroke();
+      }
+    } else if (wp === 'snow') {
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.78)';
+      for (let i = 0; i < count; i++) {
+        const px = ((i * 113 + Math.sin(t + i) * 28 + t * 32) % CANVAS_W + CANVAS_W) % CANVAS_W;
+        const py = ((i * 71 + t * (55 + (i % 4) * 14)) % CANVAS_H);
+        ctx.beginPath();
+        ctx.arc(px, py, 2.2 + (i % 3), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (wp === 'sandstorm') {
+      ctx.fillStyle = 'rgba(217, 119, 6, 0.14)';
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+      ctx.fillStyle = 'rgba(253, 230, 138, 0.55)';
+      for (let i = 0; i < count; i++) {
+        const px = CANVAS_W - ((i * 89 + t * 440) % (CANVAS_W + 60));
+        const py = ((i * 47 + Math.sin(t * 2 + i) * 16) % CANVAS_H);
+        ctx.fillRect(px, py, 10 + (i % 8), 2);
+      }
+    } else if (wp === 'ash') {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+      for (let i = 0; i < count; i++) {
+        const px = ((i * 107 + Math.sin(t * 1.4 + i) * 24 + t * 42) % CANVAS_W);
+        const py = CANVAS_H - ((i * 63 + t * 48) % CANVAS_H);
+        ctx.fillStyle = i % 5 === 0 ? 'rgba(249, 115, 22, 0.65)' : 'rgba(203, 213, 225, 0.45)';
+        ctx.fillRect(px, py, 3, 3);
+      }
+    }
+    ctx.restore();
+  }
+  if (wp === 'fog' || fogDensity > 0.02 || effectiveBlackout) {
+    const alpha = effectiveBlackout
+      ? Math.max(0.68, fogDensity * 0.72)
+      : Math.max(0.18, Math.min(0.75, (wp === 'fog' ? Math.max(0.45, fogDensity) : fogDensity) * 0.75));
+    const startX = effectiveBlackout ? GRID_ORIGIN_X + 2 * CELL_W : GRID_ORIGIN_X + 4 * CELL_W;
+    ctx.save();
+    const grad = ctx.createLinearGradient(startX, 0, CANVAS_W, 0);
+    grad.addColorStop(0, 'rgba(226, 232, 240, 0)');
+    grad.addColorStop(0.3, `rgba(226, 232, 240, ${alpha})`);
+    grad.addColorStop(1, `rgba(203, 213, 225, ${Math.min(0.84, alpha + 0.12)})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(startX, 0, CANVAS_W - startX, CANVAS_H);
     ctx.restore();
   }
 
@@ -1040,7 +1149,18 @@ function renderDebugOverlay(ctx: CanvasRenderingContext2D, sim: GameSimulationSt
 
         // Rango de ataque / aura en verde translúcido
         ctx.save();
-        if (
+        const wsPlant = isWorkshopPlantId(p.id) ? getWorkshopPlant(p.id) : null;
+        if (wsPlant && wsPlant.attackPattern === 'melee') {
+          const rangePx = (wsPlant.meleeRangeTiles ?? 1) * CELL_W;
+          const dir = wsPlant.meleeDirection ?? 'front';
+          const rx = dir === 'back' ? px - rangePx : dir === 'both' ? px - rangePx : px - 24;
+          const rw = dir === 'both' ? rangePx * 2 : rangePx + 24;
+          ctx.fillStyle = 'rgba(250, 204, 21, 0.14)';
+          ctx.strokeStyle = 'rgba(250, 204, 21, 0.75)';
+          ctx.setLineDash([4, 3]);
+          ctx.fillRect(rx, py - 34, rw, 68);
+          ctx.strokeRect(rx, py - 34, rw, 68);
+        } else if (
           p.id.includes('cherry') ||
           p.id.includes('jalapeno') ||
           p.id.includes('bomb') ||
@@ -1126,14 +1246,29 @@ function renderDebugOverlay(ctx: CanvasRenderingContext2D, sim: GameSimulationSt
     ctx.fill();
   }
 
-  // 5. Proyectiles (contorno amarillo + vector de velocidad/dirección cian)
+  // 5. Proyectiles (contorno amarillo exacto + vector de velocidad/dirección cian)
   for (const pr of sim.projectiles) {
-    const r = pr.isLobbed ? 13 : 9;
     ctx.strokeStyle = '#facc15';
     ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.arc(pr.x, pr.y, r, 0, Math.PI * 2);
-    ctx.stroke();
+    if (pr.customHitbox) {
+      const hx = pr.x + pr.customHitbox.offsetX;
+      const hy = pr.y + pr.customHitbox.offsetY;
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.16)';
+      if (pr.customHitbox.shape === 'rect') {
+        ctx.fillRect(hx - pr.customHitbox.width / 2, hy - pr.customHitbox.height / 2, pr.customHitbox.width, pr.customHitbox.height);
+        ctx.strokeRect(hx - pr.customHitbox.width / 2, hy - pr.customHitbox.height / 2, pr.customHitbox.width, pr.customHitbox.height);
+      } else {
+        ctx.beginPath();
+        ctx.arc(hx, hy, pr.customHitbox.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else {
+      const r = pr.isLobbed ? 13 : 9;
+      ctx.beginPath();
+      ctx.arc(pr.x, pr.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     const vx = pr.vx ?? 360;
     const vy = pr.vy ?? 0;
@@ -1475,48 +1610,85 @@ export function renderTitleBackdrop(
     ctx.fillRect(px, groundY - 22, 8, 22);
   }
 
-  // Alternating Mowed Suburban Lawn Strips
+  // Alternating Mowed Suburban Lawn Strips + Swaying Grass Blades
   ctx.fillStyle = '#166534';
   ctx.fillRect(0, groundY, width, height - groundY);
   ctx.fillStyle = '#15803d';
   ctx.fillRect(0, groundY + 14, width, 28);
   ctx.fillStyle = '#14532d';
   ctx.fillRect(0, groundY + 66, width, 34);
+  ctx.strokeStyle = 'rgba(74, 222, 128, 0.32)';
+  ctx.lineWidth = 1.6;
+  for (let gx = 18; gx < width; gx += 46) {
+    const sway = Math.sin(time * 2.2 + gx * 0.05) * 4;
+    ctx.beginPath();
+    ctx.moveTo(gx, groundY + 6);
+    ctx.quadraticCurveTo(gx + sway, groundY - 6, gx + sway * 1.4, groundY - 12);
+    ctx.stroke();
+  }
 
-  // LIVE MINI-GAMEPLAY BATTLE STRICTLY IN RIGHT THIRD COLUMN (clear on PC & Mobile Landscape!)
-  const sc = Math.max(0.56, Math.min(1.12, (width * 0.34) / 360));
+  // LIVE MINI-GAMEPLAY BATTLE STRICTLY IN RIGHT THIRD COLUMN (El Apio Protagonista!)
+  const sc = Math.max(0.58, Math.min(1.14, (width * 0.34) / 360));
   const laneY = groundY + (height - groundY) * 0.48;
-  const sunX = width * 0.675;
-  const pea1X = width * 0.745;
-  const pea2X = width * 0.815;
+  const sunX = width * 0.67;
+  const pea1X = width * 0.74;
+  const celeryX = width * 0.818;
   const zombieStart = width * 0.975;
-  const zombieEnd = width * 0.86;
+  const zombieEnd = width * 0.858;
 
-  const cycleLen = 6.0;
+  const cycleLen = 5.4;
   const zProgress = (time % cycleLen) / cycleLen;
   const z1X = zombieStart - (zombieStart - zombieEnd) * zProgress;
-  const z2X = zombieStart + 42 * sc - (zombieStart - zombieEnd) * ((time + 2.8) % cycleLen / cycleLen);
+  const z2X = zombieStart + 42 * sc - (zombieStart - zombieEnd) * ((time + 2.6) % cycleLen / cycleLen);
 
-  // Continuous Pea Firing Loop every 1.15s
-  const shootPeriod = 1.15;
+  // Peashooter cadence + Celery Stalker rapid melee boxing combo when zombies approach
+  const shootPeriod = 1.1;
   const shotPhase1 = (time % shootPeriod) / shootPeriod;
-  const shotPhase2 = ((time + 0.55) % shootPeriod) / shootPeriod;
-  const p1Attack = shotPhase1 < 0.2 ? 1 - shotPhase1 / 0.2 : 0;
-  const p2Attack = shotPhase2 < 0.2 ? 1 - shotPhase2 / 0.2 : 0;
+  const p1Attack = shotPhase1 < 0.22 ? 1 - shotPhase1 / 0.22 : 0;
 
-  // Draw 3 active defending plants
-  drawPlantSprite(ctx, 'sunflower', sunX, laneY - 6 * sc, 1.05 * sc, { time });
-  drawPlantSprite(ctx, 'peashooter', pea1X, laneY + 4 * sc, 1.08 * sc, {
+  const frontZDist = Math.min(Math.abs(z1X - celeryX), Math.abs(z2X - celeryX));
+  const celeryInRange = frontZDist < 105 * sc;
+  const punchCycle = (time * 3.8) % 1;
+  const celeryAttack = celeryInRange ? Math.sin(punchCycle * Math.PI) : Math.max(0, Math.sin(time * 1.6) * 0.25);
+  const celeryHand = (Math.floor(time * 3.8) % 2) as 0 | 1;
+
+  // Ground contact shadows under defenders & zombies
+  drawContactShadow(ctx, sunX, laneY + 18 * sc, 20 * sc, 7 * sc);
+  drawContactShadow(ctx, pea1X, laneY + 28 * sc, 20 * sc, 7 * sc);
+  drawContactShadow(ctx, celeryX, laneY + 22 * sc, 24 * sc, 8 * sc);
+
+  // Draw Sunflower + Peashooter + Lead Defender El Apio (celerystalker facing right into zombies!)
+  drawPlantSprite(ctx, 'sunflower', sunX, laneY - 6 * sc, 1.04 * sc, { time });
+  drawPlantSprite(ctx, 'peashooter', pea1X, laneY + 4 * sc, 1.06 * sc, {
     time,
     attackAnim: p1Attack,
   });
-  drawPlantSprite(ctx, 'brawny_pea', pea2X, laneY - 2 * sc, 1.08 * sc, {
+
+  // Celery Stalker mirrored horizontally so its boxing fists punch rightwards into incoming zombies
+  ctx.save();
+  ctx.translate(celeryX, laneY - 2 * sc);
+  ctx.scale(-1, 1);
+  drawPlantSprite(ctx, 'celerystalker', 0, 0, 1.16 * sc, {
     time,
-    attackAnim: p2Attack,
+    hidden: false,
+    attackAnim: celeryAttack,
+    punchHand: celeryHand,
   });
+  ctx.restore();
+
+  // Melee impact shockwave flash when El Apio strikes an incoming zombie
+  if (celeryInRange && celeryAttack > 0.72) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(190, 242, 100, 0.85)';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(celeryX + 32 * sc, laneY - 8 * sc, 16 * sc * (1.2 - celeryAttack * 0.4), -0.9, 0.9);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // Draw floating mini-suns over Sunflower
-  const sunBob = (time % 2.8) / 2.8;
+  const sunBob = (time % 2.6) / 2.6;
   const orbX = sunX + Math.sin(time * 2.4) * 8 * sc;
   const orbY = laneY - 38 * sc - sunBob * 26 * sc;
   ctx.save();
@@ -1524,35 +1696,30 @@ export function renderTitleBackdrop(
   drawShadedCircle(ctx, orbX, orbY, 12 * sc, '#fde047', '#ca8a04', 1.6, false);
   ctx.restore();
 
-  // Draw incoming zombies + pea impact flashes
-  const peas = [
-    { startX: pea1X + 20 * sc, targetX: z1X, phase: shotPhase1, y: laneY - 10 * sc },
-    { startX: pea2X + 22 * sc, targetX: Math.min(z1X, z2X), phase: shotPhase2, y: laneY - 16 * sc },
-  ];
-
-  let z1Hit = false;
-  let z2Hit = false;
-  for (const pea of peas) {
-    if (pea.targetX <= pea.startX) continue;
-    const hitWindow = 0.86;
-    if (pea.phase < hitWindow) {
-      const tNorm = pea.phase / hitWindow;
-      const px = pea.startX + (pea.targetX - pea.startX) * tNorm;
-      // Glowing green pea projectile
-      ctx.fillStyle = 'rgba(134,239,172,0.32)';
+  // Draw Peashooter projectile + splash impact
+  let z1Hit = celeryInRange && celeryAttack > 0.76 && z1X <= z2X;
+  let z2Hit = celeryInRange && celeryAttack > 0.76 && z2X < z1X;
+  const peaStartX = pea1X + 22 * sc;
+  const peaTargetX = Math.min(z1X, z2X);
+  if (peaTargetX > peaStartX) {
+    const hitWindow = 0.84;
+    if (shotPhase1 < hitWindow) {
+      const tNorm = shotPhase1 / hitWindow;
+      const px = peaStartX + (peaTargetX - peaStartX) * tNorm;
+      const py = laneY - 12 * sc;
+      ctx.fillStyle = 'rgba(134,239,172,0.34)';
       ctx.beginPath();
-      ctx.arc(px - 6 * sc, pea.y, 7 * sc, 0, Math.PI * 2);
+      ctx.arc(px - 6 * sc, py, 7 * sc, 0, Math.PI * 2);
       ctx.fill();
-      drawShadedCircle(ctx, px, pea.y, 7.5 * sc, '#86efac', '#15803d', 1.8, false);
+      drawShadedCircle(ctx, px, py, 7.5 * sc, '#86efac', '#15803d', 1.8, false);
     } else {
-      // Splash burst on zombie impact
-      const burst = (pea.phase - hitWindow) / (1 - hitWindow);
-      if (Math.abs(pea.targetX - z1X) < 12) z1Hit = true;
+      const burst = (shotPhase1 - hitWindow) / (1 - hitWindow);
+      if (Math.abs(peaTargetX - z1X) < 12) z1Hit = true;
       else z2Hit = true;
       for (let b = 0; b < 5; b++) {
         const ang = (b / 5) * Math.PI * 2 + time * 2;
-        const bx = pea.targetX + Math.cos(ang) * burst * 20 * sc;
-        const by = pea.y + Math.sin(ang) * burst * 20 * sc;
+        const bx = peaTargetX + Math.cos(ang) * burst * 20 * sc;
+        const by = laneY - 12 * sc + Math.sin(ang) * burst * 20 * sc;
         ctx.fillStyle = `rgba(134,239,172,${1 - burst})`;
         ctx.beginPath();
         ctx.arc(bx, by, 3.2 * sc, 0, Math.PI * 2);
@@ -1561,13 +1728,14 @@ export function renderTitleBackdrop(
     }
   }
 
-  // Draw zombies sorted cleanly by X
+  // Draw zombies sorted cleanly by Y
   const zombiesToDraw = [
     { id: 'conehead' as const, x: z2X, y: laneY - 4 * sc, hit: z2Hit, hasArmor: true, phase: time * 4.5 + 1.2 },
     { id: 'basic' as const, x: z1X, y: laneY + 8 * sc, hit: z1Hit, hasArmor: false, phase: time * 5.2 },
   ].sort((a, b) => a.y - b.y);
 
   for (const zd of zombiesToDraw) {
+    drawContactShadow(ctx, zd.x, zd.y + 24 * sc, 20 * sc, 7 * sc);
     drawZombieSprite(ctx, zd.id, zd.x, zd.y, 1.06 * sc, {
       time,
       walkPhase: zd.phase,
@@ -1578,12 +1746,13 @@ export function renderTitleBackdrop(
   }
 
   // Ambient glowing firefly motes across the lawn
-  for (let i = 0; i < 8; i++) {
-    const fx = width * (0.45 + ((i * 0.083 + time * 0.025) % 0.52));
-    const fy = groundY - 12 + Math.sin(time * 1.9 + i * 1.7) * 32;
-    ctx.fillStyle = `rgba(167,243,208,${0.25 + 0.35 * Math.sin(time * 3 + i)})`;
+  for (let i = 0; i < 12; i++) {
+    const fx = width * (0.42 + ((i * 0.071 + time * 0.025) % 0.56));
+    const fy = groundY - 14 + Math.sin(time * 2.1 + i * 1.7) * 34;
+    const pulse = 0.28 + 0.42 * Math.abs(Math.sin(time * 2.8 + i));
+    ctx.fillStyle = i % 3 === 0 ? `rgba(190,242,100,${pulse})` : `rgba(167,243,208,${pulse})`;
     ctx.beginPath();
-    ctx.arc(fx, fy, 2.2, 0, Math.PI * 2);
+    ctx.arc(fx, fy, i % 3 === 0 ? 2.8 : 2.1, 0, Math.PI * 2);
     ctx.fill();
   }
 }

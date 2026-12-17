@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Circle,
+  Crosshair,
   Eraser,
   FlipHorizontal2,
+  Move,
   PaintBucket,
   Pencil,
   Pipette,
@@ -19,8 +21,14 @@ import { drawPlantSprite } from '../game/renderPlants';
 import { drawZombieSprite } from '../game/renderZombies';
 import { ALL_ENEMIES_DB, SELECTABLE_ENEMY_ORDER } from '../game/zombiesData';
 import type { EnemyId, PlantId } from '../game/types';
+import {
+  CustomProjectileConfig,
+  ProjectileTrailFx,
+  createDefaultCustomProjectile,
+  getWorkshopSpriteDataUrl,
+} from '../game/workshopData';
 
-type ToolKind = 'pencil' | 'eraser' | 'fill' | 'eyedropper' | 'line' | 'rect' | 'circle';
+type ToolKind = 'pencil' | 'eraser' | 'fill' | 'eyedropper' | 'line' | 'rect' | 'circle' | 'hitbox_move';
 type Resolution = 32 | 64 | 128;
 
 const PALETTE_SWATCHES = [
@@ -63,16 +71,25 @@ function rgbaToHex(r: number, g: number, b: number): string {
 interface SpriteEditorModalProps {
   mode: 'plant' | 'zombie';
   initialDataUrl?: string;
+  initialTab?: 'sprite' | 'projectile';
+  initialProjectile?: CustomProjectileConfig;
   onSave: (dataUrl: string) => void;
+  onSaveProjectile?: (proj: CustomProjectileConfig) => void;
   onClose: () => void;
 }
 
 export default function SpriteEditorModal({
   mode,
   initialDataUrl,
+  initialTab = 'sprite',
+  initialProjectile,
   onSave,
+  onSaveProjectile,
   onClose,
 }: SpriteEditorModalProps) {
+  const [activeTab, setActiveTab] = useState<'sprite' | 'projectile'>(
+    onSaveProjectile ? initialTab : 'sprite',
+  );
   const [resolution, setResolution] = useState<Resolution>(64);
   const [tool, setTool] = useState<ToolKind>('pencil');
   const [brushSize, setBrushSize] = useState<1 | 2 | 4>(2);
@@ -82,13 +99,25 @@ export default function SpriteEditorModal({
   const [templateTab, setTemplateTab] = useState<'plant' | 'zombie'>(mode);
   const [templateSearch, setTemplateSearch] = useState('');
 
+  const [projCfg, setProjCfg] = useState<CustomProjectileConfig>(() =>
+    createDefaultCustomProjectile(initialProjectile),
+  );
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const historyRef = useRef<ImageData[]>([]);
   const historyIdxRef = useRef(-1);
   const [historyMeta, setHistoryMeta] = useState({ canUndo: false, canRedo: false });
 
+  // Stash separate dataUrls per tab so switching tabs never loses work
+  const spriteDataUrlRef = useRef<string | undefined>(getWorkshopSpriteDataUrl(initialDataUrl) ?? initialDataUrl);
+  const projDataUrlRef = useRef<string | undefined>(
+    getWorkshopSpriteDataUrl(initialProjectile?.dataUrl) ?? initialProjectile?.dataUrl,
+  );
+  const loadedTabRef = useRef<'sprite' | 'projectile' | null>(null);
+
   const isDrawingRef = useRef(false);
+  const isDraggingHitboxRef = useRef(false);
   const startPtRef = useRef<{ x: number; y: number } | null>(null);
   const lastPtRef = useRef<{ x: number; y: number } | null>(null);
   const shapeSnapshotRef = useRef<ImageData | null>(null);
@@ -134,33 +163,77 @@ export default function SpriteEditorModal({
     syncHistoryMeta();
   }, [syncHistoryMeta]);
 
-  // Initialize canvas & load optional initialDataUrl
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    canvas.width = resolution;
-    canvas.height = resolution;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.clearRect(0, 0, resolution, resolution);
+  const loadDataUrlOntoCanvas = useCallback(
+    (srcUrl: string | undefined, targetRes: Resolution, drawDefaultProjectile: boolean) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      canvas.width = targetRes;
+      canvas.height = targetRes;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.clearRect(0, 0, targetRes, targetRes);
 
-    if (initialDataUrl && initialDataUrl.startsWith('data:image/')) {
-      const img = new Image();
-      img.onload = () => {
-        ctx.clearRect(0, 0, resolution, resolution);
-        ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(img, 0, 0, resolution, resolution);
-        historyRef.current = [ctx.getImageData(0, 0, resolution, resolution)];
+      if (srcUrl && srcUrl.startsWith('data:image/')) {
+        const img = new Image();
+        img.onload = () => {
+          ctx.clearRect(0, 0, targetRes, targetRes);
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(img, 0, 0, targetRes, targetRes);
+          historyRef.current = [ctx.getImageData(0, 0, targetRes, targetRes)];
+          historyIdxRef.current = 0;
+          syncHistoryMeta();
+        };
+        img.src = srcUrl;
+      } else {
+        if (drawDefaultProjectile) {
+          // Starter orb so projectile editor isn't blank on first open
+          const cx = targetRes / 2;
+          const cy = targetRes / 2;
+          const r = targetRes * 0.24;
+          const grd = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.15, cx, cy, r);
+          grd.addColorStop(0, '#ecfccb');
+          grd.addColorStop(0.55, '#4ade80');
+          grd.addColorStop(1, '#15803d');
+          ctx.fillStyle = grd;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#052e16';
+          ctx.lineWidth = Math.max(1, targetRes / 32);
+          ctx.stroke();
+        }
+        historyRef.current = [ctx.getImageData(0, 0, targetRes, targetRes)];
         historyIdxRef.current = 0;
         syncHistoryMeta();
-      };
-      img.src = initialDataUrl;
-    } else {
-      historyRef.current = [ctx.getImageData(0, 0, resolution, resolution)];
-      historyIdxRef.current = 0;
-      syncHistoryMeta();
+      }
+    },
+    [syncHistoryMeta],
+  );
+
+  // Initial mount load
+  useEffect(() => {
+    if (loadedTabRef.current !== null) return;
+    loadedTabRef.current = activeTab;
+    const src = activeTab === 'projectile' ? projDataUrlRef.current : spriteDataUrlRef.current;
+    loadDataUrlOntoCanvas(src, resolution, activeTab === 'projectile');
+  }, [activeTab, loadDataUrlOntoCanvas, resolution]);
+
+  const switchEditorTab = (nextTab: 'sprite' | 'projectile') => {
+    if (nextTab === activeTab) return;
+    const canvas = canvasRef.current;
+    if (canvas) {
+      const currentUrl = canvas.toDataURL('image/png');
+      if (activeTab === 'sprite') spriteDataUrlRef.current = currentUrl;
+      else projDataUrlRef.current = currentUrl;
     }
-  }, [initialDataUrl, resolution, syncHistoryMeta]);
+    loadedTabRef.current = nextTab;
+    setActiveTab(nextTab);
+    if (nextTab === 'sprite' && tool === 'hitbox_move') {
+      setTool('pencil');
+    }
+    const nextUrl = nextTab === 'projectile' ? projDataUrlRef.current : spriteDataUrlRef.current;
+    loadDataUrlOntoCanvas(nextUrl, resolution, nextTab === 'projectile');
+  };
 
   // Resize while preserving current artwork
   const handleChangeResolution = (nextRes: Resolution) => {
@@ -303,6 +376,16 @@ export default function SpriteEditorModal({
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
     canvas.setPointerCapture(e.pointerId);
+
+    if (tool === 'hitbox_move' && activeTab === 'projectile') {
+      isDraggingHitboxRef.current = true;
+      const rect = canvas.getBoundingClientRect();
+      const ox = Math.max(-40, Math.min(40, Math.round((e.clientX - rect.left - rect.width / 2) / 4)));
+      const oy = Math.max(-40, Math.min(40, Math.round((e.clientY - rect.top - rect.height / 2) / 4)));
+      setProjCfg((p) => ({ ...p, enabled: true, hitboxOffsetX: ox, hitboxOffsetY: oy }));
+      return;
+    }
+
     const pt = getPixelCoords(e);
 
     if (tool === 'eyedropper') {
@@ -329,10 +412,18 @@ export default function SpriteEditorModal({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!isDrawingRef.current) return;
     const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d');
-    if (!canvas || !ctx) return;
+    if (!canvas) return;
+    if (isDraggingHitboxRef.current && activeTab === 'projectile') {
+      const rect = canvas.getBoundingClientRect();
+      const ox = Math.max(-40, Math.min(40, Math.round((e.clientX - rect.left - rect.width / 2) / 4)));
+      const oy = Math.max(-40, Math.min(40, Math.round((e.clientY - rect.top - rect.height / 2) / 4)));
+      setProjCfg((p) => ({ ...p, enabled: true, hitboxOffsetX: ox, hitboxOffsetY: oy }));
+      return;
+    }
+    if (!isDrawingRef.current) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
     const pt = getPixelCoords(e);
 
     if (tool === 'pencil' || tool === 'eraser') {
@@ -373,6 +464,15 @@ export default function SpriteEditorModal({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (isDraggingHitboxRef.current) {
+      isDraggingHitboxRef.current = false;
+      try {
+        canvasRef.current?.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore release errors
+      }
+      return;
+    }
     if (!isDrawingRef.current) return;
     isDrawingRef.current = false;
     try {
@@ -460,16 +560,42 @@ export default function SpriteEditorModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
       <div className="flex max-h-[94dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border-2 border-amber-700/70 bg-gradient-to-b from-amber-950 via-stone-900 to-stone-950 text-amber-50 shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-amber-800/60 bg-amber-950/60 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-800/60 bg-amber-950/60 px-4 py-3">
           <div>
             <h2 className="font-display text-xl font-bold text-amber-200">
               Editor de Sprites de Crazy Dave (PC)
             </h2>
             <p className="text-xs text-amber-300/80">
-              Dibuja pixel-art o vector desde cero, carga plantillas o importa PNG transparente
+              {activeTab === 'projectile'
+                ? 'Dibuja o importa el proyectil custom y configura su hitbox real (visible en Modo Técnico F3/F4)'
+                : 'Dibuja pixel-art o vector desde cero, carga plantillas o importa PNG transparente'}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {onSaveProjectile && (
+              <div className="flex rounded-xl border border-amber-700/70 bg-stone-950/80 p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => switchEditorTab('sprite')}
+                  className={`rounded-lg px-3 py-1.5 font-bold transition ${
+                    activeTab === 'sprite' ? 'bg-amber-500 text-stone-950' : 'text-amber-200 hover:bg-stone-800'
+                  }`}
+                >
+                  Sprite Base
+                </button>
+                <button
+                  type="button"
+                  data-testid="sprite-editor-projectile-tab"
+                  onClick={() => switchEditorTab('projectile')}
+                  className={`flex items-center gap-1 rounded-lg px-3 py-1.5 font-bold transition ${
+                    activeTab === 'projectile' ? 'bg-cyan-500 text-stone-950' : 'text-cyan-200 hover:bg-stone-800'
+                  }`}
+                >
+                  <Crosshair className="h-3.5 w-3.5" />
+                  Editor de Proyectil
+                </button>
+              </div>
+            )}
             <button
               type="button"
               onClick={handleUndo}
@@ -499,7 +625,7 @@ export default function SpriteEditorModal({
         </div>
 
         {/* Body */}
-        <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 md:grid-cols-[240px_1fr_240px]">
+        <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 md:grid-cols-[240px_1fr_270px]">
           {/* Left Tools */}
           <div className="space-y-3 rounded-xl border border-amber-800/50 bg-stone-900/70 p-3">
             <div className="text-xs font-bold uppercase tracking-wider text-amber-300">Herramientas</div>
@@ -530,19 +656,35 @@ export default function SpriteEditorModal({
                   {label}
                 </button>
               ))}
-              <button
-                type="button"
-                onClick={() => setSymmetry((s) => !s)}
-                title="Simetría horizontal"
-                className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border py-2 text-[10px] font-semibold transition ${
-                  symmetry
-                    ? 'border-emerald-400 bg-emerald-600/30 text-emerald-100'
-                    : 'border-stone-700 bg-stone-800/80 text-stone-300 hover:bg-stone-700'
-                }`}
-              >
-                <FlipHorizontal2 className="h-4 w-4" />
-                Simetría
-              </button>
+              {activeTab === 'projectile' ? (
+                <button
+                  type="button"
+                  onClick={() => setTool(tool === 'hitbox_move' ? 'pencil' : 'hitbox_move')}
+                  title="Arrastrar hitbox sobre el lienzo"
+                  className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border py-2 text-[10px] font-semibold transition ${
+                    tool === 'hitbox_move'
+                      ? 'border-cyan-400 bg-cyan-600/35 text-cyan-100'
+                      : 'border-stone-700 bg-stone-800/80 text-stone-300 hover:bg-stone-700'
+                  }`}
+                >
+                  <Move className="h-4 w-4" />
+                  Hitbox
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setSymmetry((s) => !s)}
+                  title="Simetría horizontal"
+                  className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border py-2 text-[10px] font-semibold transition ${
+                    symmetry
+                      ? 'border-emerald-400 bg-emerald-600/30 text-emerald-100'
+                      : 'border-stone-700 bg-stone-800/80 text-stone-300 hover:bg-stone-700'
+                  }`}
+                >
+                  <FlipHorizontal2 className="h-4 w-4" />
+                  Simetría
+                </button>
+              )}
             </div>
 
             <div>
@@ -586,13 +728,15 @@ export default function SpriteEditorModal({
             </div>
 
             <div className="space-y-1.5 pt-1">
-              <button
-                type="button"
-                onClick={() => setShowTemplatePicker((v) => !v)}
-                className="w-full rounded-lg border border-amber-600/60 bg-amber-700/30 px-3 py-2 text-xs font-bold text-amber-100 hover:bg-amber-700/50"
-              >
-                Cargar sprite existente como plantilla
-              </button>
+              {activeTab === 'sprite' && (
+                <button
+                  type="button"
+                  onClick={() => setShowTemplatePicker((v) => !v)}
+                  className="w-full rounded-lg border border-amber-600/60 bg-amber-700/30 px-3 py-2 text-xs font-bold text-amber-100 hover:bg-amber-700/50"
+                >
+                  Cargar sprite existente como plantilla
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -619,7 +763,7 @@ export default function SpriteEditorModal({
             </div>
           </div>
 
-          {/* Center Canvas */}
+          {/* Center Canvas + Live Projectile Hitbox Overlay */}
           <div className="flex flex-col items-center justify-center rounded-xl border border-amber-800/50 bg-stone-950/70 p-4">
             <div
               className="relative overflow-hidden rounded-lg border-2 border-amber-600/70 shadow-xl"
@@ -633,7 +777,7 @@ export default function SpriteEditorModal({
                 backgroundColor: '#1c1917',
               }}
             >
-              {symmetry && (
+              {symmetry && activeTab === 'sprite' && (
                 <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-emerald-400/60" />
               )}
               <canvas
@@ -642,15 +786,48 @@ export default function SpriteEditorModal({
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
                 style={{ width: 360, height: 360, imageRendering: 'pixelated' }}
-                className="touch-none cursor-crosshair"
+                className={`touch-none ${tool === 'hitbox_move' ? 'cursor-move' : 'cursor-crosshair'}`}
               />
+              {activeTab === 'projectile' && (
+                <>
+                  {/* Center reference crosshair */}
+                  <div className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-white/20" />
+                  <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-white/20" />
+                  {/* Exact Hitbox Shape Preview (1 world px = 4 editor px) */}
+                  {projCfg.hitboxShape === 'circle' ? (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute rounded-full border-2 border-dashed border-cyan-300 bg-cyan-400/15 shadow-[0_0_12px_rgba(34,211,238,0.45)]"
+                      style={{
+                        width: projCfg.hitboxRadius * 8,
+                        height: projCfg.hitboxRadius * 8,
+                        left: 180 + projCfg.hitboxOffsetX * 4 - projCfg.hitboxRadius * 4,
+                        top: 180 + projCfg.hitboxOffsetY * 4 - projCfg.hitboxRadius * 4,
+                      }}
+                    />
+                  ) : (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute border-2 border-dashed border-cyan-300 bg-cyan-400/15 shadow-[0_0_12px_rgba(34,211,238,0.45)]"
+                      style={{
+                        width: projCfg.hitboxWidth * 4,
+                        height: projCfg.hitboxHeight * 4,
+                        left: 180 + projCfg.hitboxOffsetX * 4 - projCfg.hitboxWidth * 2,
+                        top: 180 + projCfg.hitboxOffsetY * 4 - projCfg.hitboxHeight * 2,
+                      }}
+                    />
+                  )}
+                </>
+              )}
             </div>
             <p className="mt-2 text-xs text-amber-300/75">
-              Lienzo {resolution}×{resolution}px • Fondo transparente • Atajos: Ctrl+Z / Ctrl+Y
+              {activeTab === 'projectile'
+                ? 'Contorno cian = Hitbox exacta en el juego (1 px motor = 4 px lienzo) • Ctrl+Z / Ctrl+Y'
+                : `Lienzo ${resolution}×${resolution}px • Fondo transparente • Atajos: Ctrl+Z / Ctrl+Y`}
             </p>
           </div>
 
-          {/* Right Color & Template Drawer */}
+          {/* Right Color & Template / Projectile Hitbox Drawer */}
           <div className="space-y-3 rounded-xl border border-amber-800/50 bg-stone-900/70 p-3">
             <div className="text-xs font-bold uppercase tracking-wider text-amber-300">Paleta de Color</div>
             <div className="flex items-center gap-2">
@@ -678,7 +855,163 @@ export default function SpriteEditorModal({
               ))}
             </div>
 
-            {showTemplatePicker && (
+            {activeTab === 'projectile' && (
+              <div className="space-y-2 rounded-xl border border-cyan-700/60 bg-cyan-950/35 p-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold uppercase tracking-wider text-cyan-300">Hitbox y Física</span>
+                  <label className="flex cursor-pointer items-center gap-1 text-[11px] text-cyan-200">
+                    <input
+                      type="checkbox"
+                      checked={projCfg.enabled}
+                      onChange={(e) => setProjCfg((p) => ({ ...p, enabled: e.target.checked }))}
+                      className="accent-cyan-400"
+                    />
+                    Activo
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setProjCfg((p) => ({ ...p, enabled: true, hitboxShape: 'rect' }))}
+                    className={`rounded-lg border py-1 font-bold ${
+                      projCfg.hitboxShape === 'rect'
+                        ? 'border-cyan-400 bg-cyan-600/35 text-cyan-50'
+                        : 'border-stone-700 bg-stone-900 text-stone-300'
+                    }`}
+                  >
+                    Rectángulo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProjCfg((p) => ({ ...p, enabled: true, hitboxShape: 'circle' }))}
+                    className={`rounded-lg border py-1 font-bold ${
+                      projCfg.hitboxShape === 'circle'
+                        ? 'border-cyan-400 bg-cyan-600/35 text-cyan-50'
+                        : 'border-stone-700 bg-stone-900 text-stone-300'
+                    }`}
+                  >
+                    Círculo
+                  </button>
+                </div>
+
+                <label className="block">
+                  <span className="text-cyan-200">Offset X ({projCfg.hitboxOffsetX} px)</span>
+                  <input
+                    type="range"
+                    min={-40}
+                    max={40}
+                    value={projCfg.hitboxOffsetX}
+                    onChange={(e) =>
+                      setProjCfg((p) => ({ ...p, enabled: true, hitboxOffsetX: Number(e.target.value) }))
+                    }
+                    className="w-full accent-cyan-400"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-cyan-200">Offset Y ({projCfg.hitboxOffsetY} px)</span>
+                  <input
+                    type="range"
+                    min={-40}
+                    max={40}
+                    value={projCfg.hitboxOffsetY}
+                    onChange={(e) =>
+                      setProjCfg((p) => ({ ...p, enabled: true, hitboxOffsetY: Number(e.target.value) }))
+                    }
+                    className="w-full accent-cyan-400"
+                  />
+                </label>
+
+                {projCfg.hitboxShape === 'circle' ? (
+                  <label className="block">
+                    <span className="text-cyan-200">Radio Hitbox ({projCfg.hitboxRadius} px)</span>
+                    <input
+                      type="range"
+                      min={4}
+                      max={54}
+                      value={projCfg.hitboxRadius}
+                      onChange={(e) =>
+                        setProjCfg((p) => ({ ...p, enabled: true, hitboxRadius: Number(e.target.value) }))
+                      }
+                      className="w-full accent-cyan-400"
+                    />
+                  </label>
+                ) : (
+                  <>
+                    <label className="block">
+                      <span className="text-cyan-200">Ancho Hitbox ({projCfg.hitboxWidth} px)</span>
+                      <input
+                        type="range"
+                        min={8}
+                        max={96}
+                        value={projCfg.hitboxWidth}
+                        onChange={(e) =>
+                          setProjCfg((p) => ({ ...p, enabled: true, hitboxWidth: Number(e.target.value) }))
+                        }
+                        className="w-full accent-cyan-400"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-cyan-200">Alto Hitbox ({projCfg.hitboxHeight} px)</span>
+                      <input
+                        type="range"
+                        min={8}
+                        max={96}
+                        value={projCfg.hitboxHeight}
+                        onChange={(e) =>
+                          setProjCfg((p) => ({ ...p, enabled: true, hitboxHeight: Number(e.target.value) }))
+                        }
+                        className="w-full accent-cyan-400"
+                      />
+                    </label>
+                  </>
+                )}
+
+                <label className="block">
+                  <span className="text-amber-200">Velocidad ({projCfg.speed} px/s)</span>
+                  <input
+                    type="range"
+                    min={180}
+                    max={950}
+                    step={10}
+                    value={projCfg.speed}
+                    onChange={(e) => setProjCfg((p) => ({ ...p, speed: Number(e.target.value) }))}
+                    className="w-full accent-amber-400"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-amber-200">Giro / Rotación ({projCfg.spinSpeed.toFixed(1)} rad/s)</span>
+                  <input
+                    type="range"
+                    min={-12}
+                    max={12}
+                    step={0.5}
+                    value={projCfg.spinSpeed}
+                    onChange={(e) => setProjCfg((p) => ({ ...p, spinSpeed: Number(e.target.value) }))}
+                    className="w-full accent-amber-400"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-amber-200">Estela del proyectil</span>
+                  <select
+                    value={projCfg.trail}
+                    onChange={(e) =>
+                      setProjCfg((p) => ({ ...p, trail: e.target.value as ProjectileTrailFx }))
+                    }
+                    className="mt-1 w-full rounded border border-stone-700 bg-stone-900 px-2 py-1 text-amber-100"
+                  >
+                    <option value="none">Ninguna</option>
+                    <option value="fire">Fuego</option>
+                    <option value="ice">Hielo</option>
+                    <option value="stars">Estrellas</option>
+                    <option value="poison">Veneno</option>
+                    <option value="electric">Electricidad</option>
+                  </select>
+                </label>
+              </div>
+            )}
+
+            {showTemplatePicker && activeTab === 'sprite' && (
               <div className="mt-3 space-y-2 rounded-lg border border-amber-700/60 bg-stone-950/80 p-2">
                 <div className="flex gap-1">
                   <button
@@ -737,13 +1070,27 @@ export default function SpriteEditorModal({
           </button>
           <button
             type="button"
+            data-testid="sprite-editor-save-btn"
             onClick={() => {
               const url = canvasRef.current?.toDataURL('image/png');
-              if (url) onSave(url);
+              if (!url) return;
+              if (activeTab === 'projectile' && onSaveProjectile) {
+                onSaveProjectile({
+                  ...projCfg,
+                  enabled: true,
+                  dataUrl: url,
+                });
+              } else {
+                onSave(url);
+              }
             }}
-            className="rounded-xl bg-emerald-600 px-5 py-2 text-sm font-bold text-white shadow-lg hover:bg-emerald-500 active:scale-95"
+            className={`rounded-xl px-5 py-2 text-sm font-bold text-white shadow-lg active:scale-95 ${
+              activeTab === 'projectile'
+                ? 'bg-cyan-600 hover:bg-cyan-500'
+                : 'bg-emerald-600 hover:bg-emerald-500'
+            }`}
           >
-            Guardar Sprite
+            {activeTab === 'projectile' ? 'Guardar Proyectil y Hitbox' : 'Guardar Sprite'}
           </button>
         </div>
       </div>

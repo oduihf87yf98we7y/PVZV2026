@@ -117,6 +117,7 @@ function createTutorialSimulation(levelNum: TutorialLevelNum, defaultSpeed: 1 | 
     levelNum: 1,
     selectedPlants: setup.deck,
   });
+  sim.isTutorial = true;
   sim.spawnQueue = [];
   sim.totalSpawns = 0;
   sim.graceTimer = 999999;
@@ -370,6 +371,26 @@ export function TutorialBoard({
     failed: false,
   }));
 
+  const syncHud = () => {
+    const curSim = simRef.current;
+    const curTut = tutRef.current;
+    setHud({
+      sun: curSim.sun,
+      plantFood: curSim.plantFood,
+      speed: curSim.simulationSpeed,
+      slots: curSim.seedSlots.map((s) => ({ ...s })),
+      levelDone: curTut.levelDone,
+      failed: curSim.phase === 'gameover',
+    });
+  };
+
+  const applyToolState = (nextSlot: number | null, nextShovel: boolean, nextPF: boolean) => {
+    toolRef.current = { selectedSlot: nextSlot, shovelActive: nextShovel, plantFoodActive: nextPF };
+    setSelectedSlot(nextSlot);
+    setShovelActive(nextShovel);
+    setPlantFoodActive(nextPF);
+  };
+
   useEffect(() => {
     document.body.dataset.state = 'playing';
     return () => {
@@ -390,9 +411,7 @@ export function TutorialBoard({
     simRef.current = created.sim;
     tutRef.current = created.tut;
     setLevelNum(nextLv);
-    setSelectedSlot(null);
-    setShovelActive(false);
-    setPlantFoodActive(false);
+    applyToolState(null, false, false);
     setTransientAlert(null);
     setHud({
       sun: created.sim.sun,
@@ -643,10 +662,15 @@ export function TutorialBoard({
     const pos = getLogicalMousePos(e.clientX, e.clientY, canvas.getBoundingClientRect(), viewportRef.current);
     const sim = simRef.current;
     const tut = tutRef.current;
+    let collected = false;
     if (collectSunAtPoint(sim, pos.x, pos.y, 40)) {
       tut.l1CollectedSun = true;
+      collected = true;
     }
-    collectCoinAtPoint(sim, pos.x, pos.y, 40);
+    if (collectCoinAtPoint(sim, pos.x, pos.y, 40)) {
+      collected = true;
+    }
+    if (collected) syncHud();
 
     if (e.pointerType !== 'mouse') return;
     const cell = pixelToGrid(pos.x, pos.y);
@@ -678,42 +702,57 @@ export function TutorialBoard({
 
     const pos = getLogicalMousePos(e.clientX, e.clientY, canvas.getBoundingClientRect(), viewportRef.current);
     const cell = pixelToGrid(pos.x, pos.y);
+    const { selectedSlot: curSlot, shovelActive: curShovel, plantFoodActive: curPF } = toolRef.current;
 
-    // Always collect suns & coins on tap, but only swallow the click if no active planting/tool action targets a grid tile
-    const hasActiveTool = shovelActive || plantFoodActive || selectedSlot !== null;
-    if (collectSunAtPoint(sim, pos.x, pos.y, hasActiveTool ? 30 : 48)) {
+    // Collect sun & coin on tap; when a planting/tool action targets a grid cell, do NOT let sun collection cancel the tile action
+    const hasActiveTool = curShovel || curPF || curSlot !== null;
+    let collectedAny = false;
+    if (collectSunAtPoint(sim, pos.x, pos.y, hasActiveTool ? 28 : 48)) {
       tut.l1CollectedSun = true;
-      if (!hasActiveTool || !cell) return;
+      collectedAny = true;
+      if (!hasActiveTool || !cell) {
+        syncHud();
+        return;
+      }
     }
-    collectCoinAtPoint(sim, pos.x, pos.y, 44);
+    if (collectCoinAtPoint(sim, pos.x, pos.y, 44)) {
+      collectedAny = true;
+    }
 
-    if (!cell) return;
+    if (!cell) {
+      if (collectedAny) syncHud();
+      return;
+    }
 
-    if (shovelActive) {
+    if (curShovel) {
       if (shovelAt(sim, cell.row, cell.col)) {
         if (tut.levelNum === 2) {
           tut.l2ShoveledMisplaced = true;
         }
-        setShovelActive(false);
+        applyToolState(null, false, false);
+        syncHud();
       } else {
+        if (collectedAny) syncHud();
         setTransientAlert('Toca una casilla que tenga una planta para retirarla.');
       }
       return;
     }
 
-    if (plantFoodActive) {
+    if (curPF) {
       if (triggerPlantFood(sim, cell.row, cell.col)) {
         tut.l3UsedPlantFood = true;
-        setPlantFoodActive(false);
+        applyToolState(null, false, false);
+        syncHud();
       } else {
+        if (collectedAny) syncHud();
         setTransientAlert('Toca sobre una planta aliada para darle Nutriente.');
       }
       return;
     }
 
-    if (selectedSlot !== null) {
-      const slotPlant = sim.seedSlots[selectedSlot]?.plantId;
-      const res = plantSeedAt(sim, selectedSlot, cell.row, cell.col);
+    if (curSlot !== null) {
+      const slotPlant = sim.seedSlots[curSlot]?.plantId;
+      const res = plantSeedAt(sim, curSlot, cell.row, cell.col);
       if (res.ok) {
         if (tut.levelNum === 1) {
           if (slotPlant === 'sunflower') tut.l1PlantedSunflower = true;
@@ -725,12 +764,20 @@ export function TutorialBoard({
           tut.l2PlantedWallnut = true;
           tut.l2WallnutRow = cell.row;
         }
-        setSelectedSlot(null);
+        applyToolState(null, false, false);
+        syncHud();
       } else if (res.reason === 'occupied') {
+        if (collectedAny) syncHud();
         setTransientAlert('Esa casilla ya está ocupada; elige una casilla libre.');
       } else if (res.reason === 'no_sun') {
+        if (collectedAny) syncHud();
         setTransientAlert('No tienes suficientes soles todavía.');
+      } else if (res.reason === 'cooldown') {
+        if (collectedAny) syncHud();
+        setTransientAlert('La semilla aún se está recargando.');
       }
+    } else if (collectedAny) {
+      syncHud();
     }
   };
 
@@ -801,9 +848,7 @@ export function TutorialBoard({
           }}
           onContextMenu={(e) => {
             e.preventDefault();
-            setSelectedSlot(null);
-            setShovelActive(false);
-            setPlantFoodActive(false);
+            applyToolState(null, false, false);
           }}
           className="block h-full w-full touch-none"
         />
@@ -847,12 +892,8 @@ export function TutorialBoard({
                   type="button"
                   data-testid={`tutorial-seed-${slot.plantId}`}
                   disabled={!affordable || onCooldown}
-                  onClick={() => {
-                    setSelectedSlot((prev) => (prev === idx ? null : idx));
-                    setShovelActive(false);
-                    setPlantFoodActive(false);
-                  }}
-                  className={`relative flex items-center gap-1 rounded-lg border px-1.5 py-1 transition cursor-pointer ${
+                  onClick={() => applyToolState(selectedSlot === idx ? null : idx, false, false)}
+                  className={`relative flex touch-manipulation items-center gap-1 rounded-lg border px-1.5 py-1 transition cursor-pointer ${
                     isCompact ? 'min-h-[38px]' : 'min-h-[46px] px-2'
                   } ${
                     active
@@ -918,14 +959,14 @@ export function TutorialBoard({
         style={
           isCompact
             ? {
-                top: 'calc(max(0.25rem, env(safe-area-inset-top)) + 48px)',
+                top: 'calc(max(0.25rem, env(safe-area-inset-top)) + 44px)',
                 left: 'max(0.5rem, env(safe-area-inset-left))',
-                maxWidth: '230px',
+                maxWidth: '188px',
               }
             : {
                 top: '4.5rem',
                 left: '0.75rem',
-                maxWidth: '270px',
+                maxWidth: '250px',
               }
         }
       >
@@ -979,12 +1020,8 @@ export function TutorialBoard({
               type="button"
               data-testid="tutorial-plantfood-btn"
               disabled={hud.plantFood <= 0}
-              onClick={() => {
-                setPlantFoodActive((v) => !v);
-                setSelectedSlot(null);
-                setShovelActive(false);
-              }}
-              className={`flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-bold transition cursor-pointer ${
+              onClick={() => applyToolState(null, false, !plantFoodActive)}
+              className={`flex min-h-[38px] touch-manipulation items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-bold transition cursor-pointer ${
                 plantFoodActive
                   ? 'border-emerald-300 bg-emerald-600 text-white ring-2 ring-emerald-300'
                   : guide.highlightPlantFood
@@ -1001,12 +1038,8 @@ export function TutorialBoard({
             <button
               type="button"
               data-testid="tutorial-shovel-btn"
-              onClick={() => {
-                setShovelActive((v) => !v);
-                setSelectedSlot(null);
-                setPlantFoodActive(false);
-              }}
-              className={`flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-bold transition cursor-pointer ${
+              onClick={() => applyToolState(null, !shovelActive, false)}
+              className={`flex min-h-[38px] touch-manipulation items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-bold transition cursor-pointer ${
                 shovelActive
                   ? 'border-amber-300 bg-amber-600 text-stone-950 ring-2 ring-amber-300'
                   : guide.highlightShovel

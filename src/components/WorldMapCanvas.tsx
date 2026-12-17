@@ -1363,11 +1363,15 @@ export function WorldMapCanvas({
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const cam = cameraRef.current;
     const pointers = activePointersRef.current;
+    // Clear any stale pointer entries if mouse is pressed cleanly without active capture
+    if (e.pointerType === 'mouse' && pointers.size > 0 && !pointers.has(e.pointerId)) {
+      pointers.clear();
+    }
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     cam.targetX = null;
     cam.targetY = null;
 
-    if (pointers.size === 2) {
+    if (pointers.size >= 2) {
       const [p1, p2] = Array.from(pointers.values());
       pinchDistRef.current = Math.hypot(p2.x - p1.x, p2.y - p1.y);
       cam.dragMoved = true;
@@ -1392,6 +1396,12 @@ export function WorldMapCanvas({
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const cam = cameraRef.current;
     const pointers = activePointersRef.current;
+    if (e.pointerType === 'mouse' && e.buttons === 0 && cam.dragging) {
+      pointers.clear();
+      cam.dragging = false;
+      cam.dragMoved = false;
+      return;
+    }
     if (pointers.has(e.pointerId)) {
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
@@ -1408,7 +1418,7 @@ export function WorldMapCanvas({
     }
 
     if (!cam.dragging) return;
-    const slopThreshold = cam.pointerType === 'mouse' ? 8 : 14;
+    const slopThreshold = cam.pointerType === 'mouse' ? 10 : 18;
     if (!cam.dragMoved) {
       const totalMoved = Math.hypot(e.clientX - cam.downClientX, e.clientY - cam.downClientY);
       if (totalMoved <= slopThreshold) {
@@ -1437,7 +1447,14 @@ export function WorldMapCanvas({
     if (pointers.size < 2) {
       pinchDistRef.current = null;
     }
-    const tapRadius = cam.pointerType === 'mouse' ? 8 : 14;
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore synthetic pointer events
+    }
+    const tapRadius = cam.pointerType === 'mouse' ? 10 : 18;
     const totalMoved = Math.hypot(e.clientX - cam.downClientX, e.clientY - cam.downClientY);
     const wasClick = (!cam.dragMoved || totalMoved <= tapRadius) && !hadPinch;
     cam.dragging = pointers.size === 1;
@@ -1456,13 +1473,14 @@ export function WorldMapCanvas({
       const mapX = cam.x + vx / cam.zoom;
       const mapY = cam.y + vy / cam.zoom;
 
-      const islandRadius = Math.max(88, 56 / cam.zoom);
+      const islandRadius = Math.max(92, 62 / Math.max(0.35, cam.zoom));
+      const bannerHalfW = Math.max(112, 82 / Math.max(0.35, cam.zoom));
       let hit: WorldDef | null = null;
       let bestDist = Infinity;
       for (const w of WORLDS_DB) {
         const d = Math.hypot(w.mapX - mapX, w.mapY - mapY);
         const inBanner =
-          Math.abs(mapX - w.mapX) <= 104 && mapY >= w.mapY - 60 && mapY <= w.mapY + 94;
+          Math.abs(mapX - w.mapX) <= bannerHalfW && mapY >= w.mapY - 68 && mapY <= w.mapY + 102;
         if ((d <= islandRadius || inBanner) && d < bestDist) {
           bestDist = d;
           hit = w;
@@ -1481,8 +1499,10 @@ export function WorldMapCanvas({
   const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
     activePointersRef.current.delete(e.pointerId);
     if (activePointersRef.current.size < 2) pinchDistRef.current = null;
-    cameraRef.current.dragging = false;
-    cameraRef.current.dragMoved = false;
+    if (activePointersRef.current.size === 0) {
+      cameraRef.current.dragging = false;
+      cameraRef.current.dragMoved = false;
+    }
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
@@ -1708,6 +1728,7 @@ export function WorldMapCanvas({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerCancel}
+          onLostPointerCapture={handlePointerCancel}
           onWheel={handleWheel}
           className="h-full w-full touch-none cursor-grab active:cursor-grabbing"
         />
@@ -1753,8 +1774,12 @@ export function WorldMapCanvas({
           role="dialog"
           aria-modal="true"
           aria-label={selectedWorld.name}
+          onClick={() => setSelectedWorld(null)}
         >
-          <div className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto rounded-2xl border border-stone-700 bg-stone-900 p-4 sm:p-6 shadow-2xl">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto rounded-2xl border border-stone-700 bg-stone-900 p-4 sm:p-6 shadow-2xl"
+          >
             <div className="flex items-start justify-between gap-4 border-b border-stone-800 pb-4">
               <div>
                 <div className="text-xs font-semibold text-emerald-400">
@@ -1768,7 +1793,7 @@ export function WorldMapCanvas({
               <button
                 type="button"
                 onClick={() => setSelectedWorld(null)}
-                className="rounded-lg border border-stone-700 bg-stone-800 px-3 py-1.5 text-xs font-semibold text-stone-300 hover:bg-stone-700"
+                className="min-h-[40px] rounded-lg border border-stone-700 bg-stone-800 px-3 py-1.5 text-xs font-semibold text-stone-300 hover:bg-stone-700 cursor-pointer"
               >
                 {t('close')}
               </button>
@@ -1779,10 +1804,10 @@ export function WorldMapCanvas({
               <ZombieThumb enemyId={selectedWorld.zombotId} size={50} />
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-bold text-rose-400">
-                  Jefe Zombot (Nv. 10): {ALL_ENEMIES_DB[selectedWorld.zombotId]?.name}
+                  Jefe Zombot (Nv. 10): {ALL_ENEMIES_DB[selectedWorld.zombotId]?.name ?? selectedWorld.zombotId}
                 </div>
                 <p className="text-[11px] text-amber-300">
-                  {t('worldBossLabel')} (Nv. 3–10): {ALL_ENEMIES_DB[selectedWorld.gargantuarId].name}
+                  {t('worldBossLabel')} (Nv. 3–10): {ALL_ENEMIES_DB[selectedWorld.gargantuarId]?.name ?? selectedWorld.gargantuarId}
                 </p>
                 <p className="mt-0.5 text-[11px] text-stone-400">
                   Tropas de época:{' '}
@@ -1830,17 +1855,18 @@ export function WorldMapCanvas({
                   <button
                     key={lv}
                     type="button"
+                    data-testid={`world-level-btn-${lv}`}
                     disabled={!available}
                     onClick={() => {
                       const wid = selectedWorld.id;
                       setSelectedWorld(null);
                       onSelectLevel(wid, lv);
                     }}
-                    className={`flex flex-col items-center justify-between rounded-xl border p-2.5 text-center transition-colors ${
+                    className={`flex min-h-[44px] flex-col items-center justify-between rounded-xl border p-2.5 text-center transition-colors ${
                       cleared
-                        ? 'border-emerald-500/70 bg-emerald-950/40 hover:bg-emerald-900/50'
+                        ? 'cursor-pointer border-emerald-500/70 bg-emerald-950/40 hover:bg-emerald-900/50'
                         : available
-                        ? 'border-amber-400 bg-stone-800 hover:bg-stone-700'
+                        ? 'cursor-pointer border-amber-400 bg-stone-800 hover:bg-stone-700'
                         : 'cursor-not-allowed border-stone-800 bg-stone-950/40 opacity-45'
                     }`}
                   >
@@ -1853,7 +1879,7 @@ export function WorldMapCanvas({
                         <div className="flex flex-col items-center">
                           <PlantThumb plantId={reward} size={28} />
                           <span className="mt-0.5 text-[10px] font-semibold text-emerald-300 truncate max-w-[95px]">
-                            {PLANTS_DB[reward].name}
+                            {PLANTS_DB[reward]?.name ?? reward}
                           </span>
                           {lv === 5 && (
                             <span className="mt-0.5 flex items-center gap-0.5 text-[9px] font-bold text-amber-300">

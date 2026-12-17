@@ -134,6 +134,23 @@
   }
 }
 
+@keyframes portal-particle-in {
+  0% {
+    transform: translate(-50%, -50%) rotate(var(--ang, 0deg)) translateX(var(--dist, 128px)) scale(0.5);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.95;
+  }
+  85% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(calc(var(--ang, 0deg) + 65deg)) translateX(16px) scale(1.25);
+    opacity: 0;
+  }
+}
+
 @keyframes sprite-idle {
   0%, 100% {
     transform: translateY(0) scaleY(1);
@@ -220,6 +237,10 @@
     animation: portal-absorb-zoom 760ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   }
 
+  .animate-portal-particle-in {
+    animation: portal-particle-in 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
   .animate-sprite-idle {
     animation: sprite-idle 2.4s ease-in-out infinite;
   }
@@ -252,6 +273,7 @@
   .animate-portal-spin,
   .animate-portal-spin-rev,
   .animate-portal-breathe,
+  .animate-portal-particle-in,
   .animate-sprite-idle,
   .animate-sprite-pop,
   .animate-float-mote {

@@ -3,20 +3,28 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  CloudLightning,
   Flag,
+  Music,
   Play,
   Plus,
   RotateCcw,
   Save,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
+import { soundEngine } from '../game/audio';
 import type { EnemyId, PlantId } from '../game/types';
 import { WORLDS_DB } from '../game/worldsData';
 import {
   CustomWorkshopLevel,
   WorkshopLaneTerrain,
   WorkshopPreplacedItem,
+  WorkshopTileStyle,
+  WorkshopTimeOfDay,
   WorkshopWave,
+  WorkshopWaveSpecialEvent,
+  WorkshopWeatherParticle,
   createDefaultWorkshopLevel,
   getAllSelectableEnemyIdsWithWorkshop,
   getAllSelectablePlantIdsWithWorkshop,
@@ -76,12 +84,19 @@ export function WorkshopLevelEditor({
   }, [allPlants, plantSearch]);
 
   const handleSave = () => {
-    const num = (v: number, min: number, max: number, fallback: number) =>
-      Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback;
+    const num = (v: number | undefined, min: number, max: number, fallback: number) =>
+      typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback;
     const toSave: CustomWorkshopLevel = {
       ...draft,
       name: draft.name.trim() || 'Nivel del Taller',
       startingSun: Math.round(num(draft.startingSun, 0, 9999, 150)),
+      fogDensity: num(draft.fogDensity, 0, 1, 0),
+      globalSeedRechargeMult: num(draft.globalSeedRechargeMult, 0.5, 3.0, 1.0),
+      zombieHpMult: num(draft.zombieHpMult, 0.5, 5.0, 1.0),
+      maxPlantsOnBoard:
+        draft.maxPlantsOnBoard && Number.isFinite(draft.maxPlantsOnBoard) && draft.maxPlantsOnBoard > 0
+          ? Math.max(1, Math.min(45, Math.round(draft.maxPlantsOnBoard)))
+          : null,
       conditions: {
         ...draft.conditions,
         maxPlantsLost:
@@ -134,6 +149,7 @@ export function WorkshopLevelEditor({
           isFlag: false,
           delayAfterPrevSec: 7,
           ambushMidBoard: false,
+          specialEvent: 'none',
           spawns: [{ enemyId: 'basic', count: 3, row: 'random', intervalSec: 1.6 }],
         },
       ],
@@ -161,40 +177,40 @@ export function WorkshopLevelEditor({
   const laneRows = Array.from({ length: draft.lanes }, (_, i) => i);
 
   return (
-    <div className="space-y-3 pb-6">
-      {/* Top Action Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-700/60 bg-stone-900/85 p-3 shadow">
-        <div className="flex flex-wrap items-center gap-2">
+    <div className="flex h-full min-h-0 flex-col gap-2">
+      {/* Pinned Top Action Strip */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-2xl border border-amber-700/60 bg-stone-900/90 p-2 sm:p-2.5 shadow">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setDraft(createDefaultWorkshopLevel())}
-            className="flex items-center gap-1 rounded-xl border border-stone-700 bg-stone-800 px-3 py-2 text-xs font-bold text-stone-200 hover:bg-stone-700"
+            className="flex min-h-[36px] items-center gap-1 rounded-xl border border-stone-700 bg-stone-800 px-2.5 py-1 text-xs font-bold text-stone-200 hover:bg-stone-700"
           >
-            <Plus className="h-3.5 w-3.5" /> Nuevo Nivel
+            <Plus className="h-3.5 w-3.5" /> Nuevo
           </button>
-          <div className="flex items-center gap-1 rounded-xl border border-amber-800/50 bg-stone-950/70 px-2.5 py-1.5 text-xs">
-            <span className="text-amber-300 font-bold mr-1">Dificultad:</span>
+          <div className="flex min-h-[36px] items-center gap-0.5 rounded-xl border border-amber-800/50 bg-stone-950/70 px-2 py-1 text-xs">
+            <span className="hidden sm:inline text-amber-300 font-bold mr-1">Dificultad:</span>
             {([1, 2, 3, 4, 5] as const).map((d) => (
               <button
                 key={d}
                 type="button"
                 onClick={() => setDraft((p) => ({ ...p, difficulty: d }))}
-                className={`px-1 transition ${d <= draft.difficulty ? 'opacity-100 scale-105' : 'opacity-30'}`}
+                className={`px-0.5 transition ${d <= draft.difficulty ? 'opacity-100 scale-105' : 'opacity-30'}`}
               >
                 💀
               </button>
             ))}
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             data-testid="workshop-save-level-btn"
             onClick={() => void handleSave()}
-            className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-500/70 bg-amber-600/30 px-4 py-2 text-xs font-bold text-amber-100 hover:bg-amber-600/50"
+            className="flex min-h-[36px] sm:min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-500/70 bg-amber-600/30 px-3 sm:px-4 py-1 text-xs font-bold text-amber-100 hover:bg-amber-600/50"
           >
             {savedNotice ? <Check className="h-4 w-4" /> : <Save className="h-4 w-4" />}
-            {savedNotice ? '¡Guardado!' : 'Guardar Nivel'}
+            {savedNotice ? '¡Guardado!' : 'Guardar'}
           </button>
           <button
             type="button"
@@ -203,19 +219,20 @@ export function WorkshopLevelEditor({
               const ready = handleSave();
               onTestLevel(ready);
             }}
-            className="flex min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-sm font-bold text-white shadow-lg transition hover:bg-emerald-500 active:scale-95"
+            className="flex min-h-[36px] sm:min-h-[40px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 sm:px-5 py-1 text-xs sm:text-sm font-bold text-white shadow-lg transition hover:bg-emerald-500 active:scale-95"
           >
-            <Play className="h-4 w-4 fill-current" />
+            <Play className="h-3.5 w-3.5 fill-current" />
             PROBAR NIVEL
           </button>
         </div>
       </div>
 
-      {/* Main 2-Column Builder */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+      {/* Main Scrollable 2-Column Builder */}
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-0.5 pb-4">
+        <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
         {/* Column 1: Identity, World, Lanes, Conditions */}
-        <div className="space-y-3">
-          <div className="grid grid-cols-1 gap-2 rounded-2xl border border-amber-700/60 bg-stone-900/80 p-3 text-xs sm:grid-cols-2">
+        <div className="min-w-0 space-y-2.5">
+          <div className="grid grid-cols-1 gap-2 rounded-2xl border border-amber-700/60 bg-stone-900/80 p-2.5 sm:p-3 text-xs sm:grid-cols-2">
             <label className="block">
               <span className="font-bold text-amber-300">Nombre del Nivel</span>
               <input
@@ -289,6 +306,168 @@ export function WorkshopLevelEditor({
                   </button>
                 )}
               </div>
+            </div>
+          </div>
+
+          {/* Mini-World Atmosphere, Tile Style, Music & Advanced Rules */}
+          <div
+            data-testid="mini-world-builder-panel"
+            className="space-y-2.5 rounded-2xl border border-cyan-700/60 bg-stone-900/80 p-3 text-xs"
+          >
+            <div className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-cyan-300">
+              <CloudLightning className="h-4 w-4" />
+              <span>Mini-Mundo: Ambiente, Tablero, Música y Reglas</span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <label className="block">
+                <span className="text-cyan-200">Hora del Día</span>
+                <select
+                  value={draft.timeOfDay ?? 'day'}
+                  onChange={(e) => setDraft((p) => ({ ...p, timeOfDay: e.target.value as WorkshopTimeOfDay }))}
+                  className="mt-1 min-h-[38px] w-full rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-amber-100"
+                >
+                  <option value="day">Día Soleado</option>
+                  <option value="sunset">Atardecer Dorado</option>
+                  <option value="night">Noche</option>
+                  <option value="storm">Tormenta Eléctrica</option>
+                </select>
+              </label>
+              <label className="block">
+                <span className="text-cyan-200">Clima y Partículas</span>
+                <select
+                  value={draft.weatherParticle ?? 'sunny'}
+                  onChange={(e) => {
+                    const nextWeather = e.target.value as WorkshopWeatherParticle;
+                    setDraft((p) => ({
+                      ...p,
+                      weatherParticle: nextWeather,
+                      fogDensity:
+                        nextWeather === 'fog' && (p.fogDensity ?? 0) < 0.25 ? 0.55 : p.fogDensity ?? 0,
+                      conditions: {
+                        ...p.conditions,
+                        fogOrSandstorm:
+                          nextWeather === 'fog'
+                            ? 'fog'
+                            : nextWeather === 'sandstorm'
+                            ? 'sandstorm'
+                            : 'none',
+                      },
+                    }));
+                  }}
+                  className="mt-1 min-h-[38px] w-full rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-amber-100"
+                >
+                  <option value="sunny">Despejado</option>
+                  <option value="rain">Lluvia</option>
+                  <option value="snow">Nieve</option>
+                  <option value="sandstorm">Tormenta de Arena</option>
+                  <option value="ash">Cenizas Volcánicas</option>
+                  <option value="fog">Niebla Densa</option>
+                </select>
+              </label>
+              <label className="block col-span-2 sm:col-span-1">
+                <span className="text-cyan-200">Estilo de Casillas</span>
+                <select
+                  value={draft.tileStyle ?? 'default'}
+                  onChange={(e) => setDraft((p) => ({ ...p, tileStyle: e.target.value as WorkshopTileStyle }))}
+                  className="mt-1 min-h-[38px] w-full rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-amber-100"
+                >
+                  <option value="default">Estándar del Mundo</option>
+                  <option value="checker">Ajedrez Marcado</option>
+                  <option value="ice">Hielo Reflectante</option>
+                  <option value="lava">Lava Volcánica</option>
+                  <option value="neon">Neón Futurista</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="block">
+                <span className="text-sky-200">
+                  Densidad de Niebla ({Math.round((draft.fogDensity ?? 0) * 100)}%)
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={draft.fogDensity ?? 0}
+                  onChange={(e) => setDraft((p) => ({ ...p, fogDensity: Number(e.target.value) }))}
+                  className="mt-2 w-full accent-sky-400"
+                />
+              </label>
+              <div className="flex items-end gap-1.5">
+                <label className="block flex-1">
+                  <span className="text-emerald-200">Música de Fondo (38 Mundos)</span>
+                  <select
+                    value={draft.musicWorldId ?? draft.worldId}
+                    onChange={(e) => setDraft((p) => ({ ...p, musicWorldId: e.target.value }))}
+                    className="mt-1 min-h-[36px] w-full rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-amber-100"
+                  >
+                    {WORLDS_DB.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        Tema {w.index}: {w.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => soundEngine.setMusicTheme(draft.musicWorldId ?? draft.worldId)}
+                  title="Escuchar tema musical"
+                  className="flex min-h-[36px] items-center gap-1 rounded-lg border border-emerald-600/60 bg-emerald-700/30 px-2.5 text-emerald-100 hover:bg-emerald-700/50"
+                >
+                  <Music className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Advanced Balance Rules */}
+            <div className="grid grid-cols-1 gap-2 border-t border-stone-800 pt-2 sm:grid-cols-3">
+              <label className="block">
+                <span className="text-amber-200">
+                  Recarga Semillas ({(draft.globalSeedRechargeMult ?? 1).toFixed(2)}×)
+                </span>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={3.0}
+                  step={0.25}
+                  value={draft.globalSeedRechargeMult ?? 1}
+                  onChange={(e) =>
+                    setDraft((p) => ({ ...p, globalSeedRechargeMult: Number(e.target.value) }))
+                  }
+                  className="mt-2 w-full accent-amber-400"
+                />
+              </label>
+              <label className="block">
+                <span className="text-rose-200">
+                  Vida Zombis ({(draft.zombieHpMult ?? 1).toFixed(2)}×)
+                </span>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={5.0}
+                  step={0.25}
+                  value={draft.zombieHpMult ?? 1}
+                  onChange={(e) => setDraft((p) => ({ ...p, zombieHpMult: Number(e.target.value) }))}
+                  className="mt-2 w-full accent-rose-400"
+                />
+              </label>
+              <label className="block">
+                <span className="text-lime-200">Límite Plantas (0 = Libre)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={45}
+                  value={draft.maxPlantsOnBoard ?? 0}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setDraft((p) => ({ ...p, maxPlantsOnBoard: val > 0 ? val : null }));
+                  }}
+                  className="mt-1 min-h-[34px] w-full rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-amber-100"
+                />
+              </label>
             </div>
           </div>
 
@@ -625,10 +804,10 @@ export function WorkshopLevelEditor({
         </div>
 
         {/* Column 2: Interactive Preplaced Grid + Visual Wave Builder */}
-        <div className="space-y-3">
+        <div className="min-w-0 space-y-2.5">
           {/* Interactive Preplaced Grid */}
-          <div className="space-y-2 rounded-2xl border border-amber-700/60 bg-stone-900/80 p-3 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-2 rounded-2xl border border-amber-700/60 bg-stone-900/80 p-2.5 sm:p-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
               <span className="font-bold uppercase tracking-wider text-amber-300">
                 Elementos Pre-colocados ({draft.preplaced.length})
               </span>
@@ -646,7 +825,7 @@ export function WorkshopLevelEditor({
                     key={b.id}
                     type="button"
                     onClick={() => setGridBrush(b.id)}
-                    className={`rounded-lg border px-2 py-1 font-bold ${
+                    className={`min-h-[34px] rounded-lg border px-2 py-1 font-bold ${
                       gridBrush === b.id
                         ? 'border-amber-400 bg-amber-600/35 text-amber-100'
                         : 'border-stone-700 bg-stone-800 text-stone-300'
@@ -662,7 +841,7 @@ export function WorkshopLevelEditor({
               <select
                 value={brushPlantId}
                 onChange={(e) => setBrushPlantId(e.target.value)}
-                className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-amber-100"
+                className="min-h-[36px] w-full rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-amber-100"
               >
                 {allPlants.map((pid) => (
                   <option key={pid} value={pid}>
@@ -675,7 +854,7 @@ export function WorkshopLevelEditor({
               <select
                 value={brushZombieId}
                 onChange={(e) => setBrushZombieId(e.target.value)}
-                className="w-full rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-amber-100"
+                className="min-h-[36px] w-full rounded-lg border border-stone-700 bg-stone-950 px-2 py-1 text-amber-100"
               >
                 {allEnemies.map((eid) => (
                   <option key={eid} value={eid}>
@@ -685,7 +864,7 @@ export function WorkshopLevelEditor({
               </select>
             )}
 
-            <div className="space-y-1 overflow-x-auto">
+            <div className="space-y-1">
               {laneRows.map((r) => {
                 const terrain = draft.laneTerrains[r] ?? 'grass';
                 const cellBg =
@@ -697,7 +876,7 @@ export function WorkshopLevelEditor({
                     ? 'bg-yellow-900/40 border-yellow-700/60'
                     : 'bg-emerald-950/55 border-emerald-800/60';
                 return (
-                  <div key={r} className="grid grid-cols-9 gap-1 min-w-[360px]">
+                  <div key={r} className="grid grid-cols-9 gap-0.5 sm:gap-1 w-full">
                     {Array.from({ length: 9 }, (_, c) => {
                       const item = draft.preplaced.find((it) => it.row === r && it.col === c);
                       return (
@@ -705,16 +884,16 @@ export function WorkshopLevelEditor({
                           key={c}
                           type="button"
                           onClick={() => handleGridCellClick(r, c)}
-                          className={`flex h-9 items-center justify-center rounded border transition hover:border-amber-400 ${cellBg}`}
+                          className={`flex min-h-[34px] h-8 sm:h-9 w-full items-center justify-center rounded border transition hover:border-amber-400 ${cellBg}`}
                         >
                           {item?.kind === 'plant' && (
-                            <PlantThumb plantId={(item.id || 'sunflower') as PlantId} size={26} />
+                            <PlantThumb plantId={(item.id || 'sunflower') as PlantId} size={20} />
                           )}
                           {item?.kind === 'zombie' && (
-                            <ZombieThumb enemyId={(item.id || 'basic') as EnemyId} size={26} />
+                            <ZombieThumb enemyId={(item.id || 'basic') as EnemyId} size={20} />
                           )}
-                          {item?.kind === 'grave' && <span className="text-sm">🪦</span>}
-                          {item?.kind === 'ice' && <span className="text-sm">🧊</span>}
+                          {item?.kind === 'grave' && <span className="text-xs sm:text-sm">🪦</span>}
+                          {item?.kind === 'ice' && <span className="text-xs sm:text-sm">🧊</span>}
                         </button>
                       );
                     })}
@@ -820,10 +999,62 @@ export function WorkshopLevelEditor({
                     </div>
                   </div>
 
+                  {/* Wave Special Event Selector */}
+                  <div className="grid grid-cols-1 gap-1.5 rounded-lg border border-stone-800 bg-stone-900/70 p-2 sm:grid-cols-3">
+                    <label className="flex items-center gap-1.5">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                      <select
+                        value={wave.specialEvent ?? 'none'}
+                        onChange={(e) =>
+                          updateWave(wIdx, (w) => ({
+                            ...w,
+                            specialEvent: e.target.value as WorkshopWaveSpecialEvent,
+                          }))
+                        }
+                        className="w-full rounded border border-stone-700 bg-stone-950 px-1.5 py-1 text-[11px] text-amber-100"
+                      >
+                        <option value="none">Sin evento especial</option>
+                        <option value="sun_storm">Lluvia de Soles (+150)</option>
+                        <option value="ambush">Emboscada en Tablero</option>
+                        <option value="blackout_fog">Apagón con Niebla</option>
+                        <option value="boss_entrance">Entrada de Jefe / Gigante</option>
+                      </select>
+                    </label>
+                    {wave.specialEvent === 'boss_entrance' && (
+                      <select
+                        value={wave.bossEnemyId ?? 'gargantuar'}
+                        onChange={(e) =>
+                          updateWave(wIdx, (w) => ({ ...w, bossEnemyId: e.target.value }))
+                        }
+                        className="rounded border border-rose-700/60 bg-stone-950 px-1.5 py-1 text-[11px] text-rose-100"
+                      >
+                        {allEnemies.map((eid) => (
+                          <option key={eid} value={eid}>
+                            Jefe: {resolveEnemyDef(eid).name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {wave.specialEvent && wave.specialEvent !== 'none' && (
+                      <input
+                        type="text"
+                        maxLength={48}
+                        placeholder="Texto alerta oleada (opcional)..."
+                        value={wave.eventBannerText ?? ''}
+                        onChange={(e) =>
+                          updateWave(wIdx, (w) => ({ ...w, eventBannerText: e.target.value }))
+                        }
+                        className={`rounded border border-stone-700 bg-stone-950 px-2 py-1 text-[11px] text-amber-100 ${
+                          wave.specialEvent === 'boss_entrance' ? '' : 'sm:col-span-2'
+                        }`}
+                      />
+                    )}
+                  </div>
+
                   {/* Spawns inside wave */}
                   <div className="space-y-1">
                     {wave.spawns.map((sp, sIdx) => (
-                      <div key={sIdx} className="grid grid-cols-[1fr_54px_76px_54px_24px] gap-1 items-center">
+                      <div key={sIdx} className="grid grid-cols-[minmax(0,1fr)_48px_66px_46px_30px] gap-1 items-center">
                         <select
                           value={sp.enemyId}
                           onChange={(e) =>
@@ -933,6 +1164,7 @@ export function WorkshopLevelEditor({
               ))}
             </div>
           </div>
+        </div>
         </div>
       </div>
     </div>

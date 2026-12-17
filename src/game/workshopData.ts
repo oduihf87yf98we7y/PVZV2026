@@ -3,7 +3,8 @@ import type { EnemyId, PlantDef, PlantId, ZombieDef } from './types';
 import { WORLDS_BY_ID, WORLDS_DB } from './worldsData';
 import { ALL_ENEMIES_DB, SELECTABLE_ENEMY_ORDER } from './zombiesData';
 
-export const WORKSHOP_STORAGE_KEY = 'workshop_v1';
+export const WORKSHOP_STORAGE_KEY = 'workshop_v2';
+export const LEGACY_WORKSHOP_STORAGE_KEY = 'workshop_v1';
 const WORKSHOP_IDB_NAME = 'pvz_v2026_workshop_db';
 const WORKSHOP_IDB_STORE = 'sprites';
 
@@ -39,6 +40,71 @@ export type WorkshopProjectileKind =
 export type WorkshopPassiveFx = 'none' | 'glow' | 'fire' | 'ice' | 'poison' | 'electric';
 export type WorkshopPlantFoodFx = 'giant_burst' | 'lane_screen_blast' | 'invincible_shield' | 'sun_rain';
 
+export interface ModularPartSlot {
+  enabled: boolean;
+  sourceId: string;
+  offsetX: number; // -32..32
+  offsetY: number; // -32..32
+  scale: number; // 0.5..1.6
+  tintColor: string;
+  tintStrength: number; // 0..0.9
+}
+
+export interface ModularFusionConfig {
+  head?: ModularPartSlot;
+  eyes?: ModularPartSlot;
+  arms?: ModularPartSlot;
+  base?: ModularPartSlot;
+}
+
+export type PlantPotKind = 'none' | 'wood' | 'ice' | 'lava';
+export type PlantEyeExpression =
+  | 'default'
+  | 'happy'
+  | 'angry'
+  | 'determined'
+  | 'laser'
+  | 'sunglasses'
+  | 'mask'
+  | 'thick_brows';
+export type PlantAccessoryKind =
+  | 'none'
+  | 'cap'
+  | 'helmet'
+  | 'crown'
+  | 'scarf'
+  | 'cape'
+  | 'mustache'
+  | 'ninja_band'
+  | 'elemental_aura';
+export type PlantShootSound = 'plop' | 'laser' | 'explosion' | 'whip' | 'whistle';
+export type SeedCardRarity = 'common' | 'rare' | 'epic' | 'legendary' | 'custom';
+export type ProjectileTrailFx = 'none' | 'fire' | 'ice' | 'stars' | 'poison' | 'electric';
+export type MeleeImpactFx = 'punch' | 'slash' | 'shockwave' | 'bite';
+
+export interface PlantWardrobeConfig {
+  pot: PlantPotKind;
+  headTint: string;
+  headTintStrength: number; // 0..0.85
+  eyes: PlantEyeExpression;
+  accessory: PlantAccessoryKind;
+  accessoryColor: string;
+}
+
+export interface CustomProjectileConfig {
+  enabled: boolean;
+  dataUrl?: string;
+  hitboxShape: 'rect' | 'circle';
+  hitboxOffsetX: number; // -40..40
+  hitboxOffsetY: number; // -40..40
+  hitboxWidth: number; // 8..96
+  hitboxHeight: number; // 8..96
+  hitboxRadius: number; // 4..54
+  speed: number; // 180..950 px/s
+  spinSpeed: number; // -12..12 rad/s
+  trail: ProjectileTrailFx;
+}
+
 export interface CustomWorkshopPlant {
   id: string;
   name: string;
@@ -52,6 +118,8 @@ export interface CustomWorkshopPlant {
   brightness: number; // 0.6..1.5
   scale: number; // 0.6..1.5
   passiveFx: WorkshopPassiveFx;
+  fusion?: ModularFusionConfig;
+  wardrobe?: PlantWardrobeConfig;
   cost: number; // 0..1000
   recharge: number; // 1..60
   hp: number; // 50..10000
@@ -60,7 +128,19 @@ export interface CustomWorkshopPlant {
   damage: number; // 0..5000
   attackInterval: number; // 0.25..15
   burstCount: number; // 1..6
+  burstPattern?: 'burst' | 'fan';
   projectileKind: WorkshopProjectileKind;
+  projectileColor?: string;
+  projectileScale?: number; // 0.5..2.0
+  trailFx?: ProjectileTrailFx;
+  shootSound?: PlantShootSound;
+  cardRarity?: SeedCardRarity;
+  cardBorderColor?: string;
+  meleeRangeTiles?: number; // 1..2
+  meleeDirection?: 'front' | 'back' | 'both';
+  meleeKnockbackPx?: number; // 0..140
+  meleeImpactFx?: MeleeImpactFx;
+  customProjectile?: CustomProjectileConfig;
   onHitEffects: {
     slowPct: number; // 0..70
     freezeSec: number; // 0..6
@@ -112,6 +192,61 @@ export type WorkshopZombieSupport =
   | 'haste_lane'
   | 'split_or_bomb_on_death';
 
+export type ZombatarSuit =
+  | 'none'
+  | 'classic'
+  | 'tie'
+  | 'sports'
+  | 'medieval'
+  | 'space'
+  | 'lab'
+  | 'pirate'
+  | 'tactical';
+export type ZombatarHair = 'bald' | 'mohawk' | 'afro' | 'crazy' | 'ponytail';
+export type ZombatarHat =
+  | 'none'
+  | 'cone'
+  | 'bucket'
+  | 'tophat'
+  | 'cap'
+  | 'football'
+  | 'viking'
+  | 'crown'
+  | 'bandana';
+export type ZombatarEyes = 'normal' | 'red_glow' | 'cyclops' | 'bandaged' | 'laser';
+export type ZombatarGlasses = 'none' | 'sunglasses' | 'visor' | 'monocle' | 'eyepatch';
+export type ZombatarFacialHair = 'none' | 'mustache' | 'long_beard' | 'goatee';
+export type ZombatarHandItem =
+  | 'none'
+  | 'flag'
+  | 'newspaper'
+  | 'cane'
+  | 'sword'
+  | 'sign'
+  | 'wrench'
+  | 'bomb';
+export type ZombatarSkinTone = 'classic' | 'gray' | 'ice_blue' | 'volcanic' | 'gold' | 'ghost';
+export type ZombatarAura = 'none' | 'fire' | 'ice' | 'poison' | 'lightning' | 'shadows';
+export type ZombieVoiceSound = 'normal' | 'deep' | 'high' | 'metallic' | 'chicken' | 'silent';
+export type ZombieDeathAnim = 'normal' | 'confetti' | 'ash' | 'smoke';
+
+export interface ZombatarWardrobeConfig {
+  suit: ZombatarSuit;
+  suitColor: string;
+  tieColor: string;
+  hair: ZombatarHair;
+  hairColor: string;
+  hat: ZombatarHat;
+  hatColor: string;
+  eyes: ZombatarEyes;
+  glasses: ZombatarGlasses;
+  facialHair: ZombatarFacialHair;
+  handItem: ZombatarHandItem;
+  signText: string;
+  skinTone: ZombatarSkinTone;
+  auraFx: ZombatarAura;
+}
+
 export interface CustomWorkshopZombie {
   id: string;
   name: string;
@@ -124,6 +259,10 @@ export interface CustomWorkshopZombie {
   tintStrength: number;
   scale: number; // 0.7..1.8
   accessory: WorkshopZombieAccessory;
+  fusion?: ModularFusionConfig;
+  zombatar?: ZombatarWardrobeConfig;
+  voiceSound?: ZombieVoiceSound;
+  deathAnim?: ZombieDeathAnim;
   hp: number; // 100..20000
   armorHp: number; // 0..15000
   shieldHp: number; // 0..15000
@@ -145,6 +284,15 @@ export interface CustomWorkshopZombie {
 }
 
 export type WorkshopLaneTerrain = 'grass' | 'water' | 'roof' | 'sand';
+export type WorkshopWaveSpecialEvent =
+  | 'none'
+  | 'sun_storm'
+  | 'ambush'
+  | 'blackout_fog'
+  | 'boss_entrance';
+export type WorkshopTimeOfDay = 'day' | 'sunset' | 'night' | 'storm';
+export type WorkshopWeatherParticle = 'sunny' | 'rain' | 'snow' | 'sandstorm' | 'ash' | 'fog';
+export type WorkshopTileStyle = 'default' | 'checker' | 'ice' | 'lava' | 'neon';
 
 export interface WorkshopWaveSpawn {
   enemyId: string;
@@ -158,6 +306,9 @@ export interface WorkshopWave {
   isFlag: boolean;
   delayAfterPrevSec: number;
   ambushMidBoard: boolean;
+  specialEvent?: WorkshopWaveSpecialEvent;
+  bossEnemyId?: string;
+  eventBannerText?: string;
   spawns: WorkshopWaveSpawn[];
 }
 
@@ -176,6 +327,14 @@ export interface CustomWorkshopLevel {
   worldId: string;
   customSkyColor?: string;
   customGrassTint?: string;
+  timeOfDay?: WorkshopTimeOfDay;
+  weatherParticle?: WorkshopWeatherParticle;
+  fogDensity?: number; // 0..1
+  tileStyle?: WorkshopTileStyle;
+  musicWorldId?: string;
+  globalSeedRechargeMult?: number; // 0.5..3.0
+  maxPlantsOnBoard?: number | null;
+  zombieHpMult?: number; // 0.5..5.0
   lanes: 5 | 6;
   laneTerrains: WorkshopLaneTerrain[];
   startingSun: number;
@@ -198,12 +357,14 @@ export interface CustomWorkshopLevel {
   updatedAt: number;
 }
 
-export interface WorkshopStoreV1 {
-  version: 'workshop_v1';
+export interface WorkshopStoreV2 {
+  version: 'workshop_v2';
   levels: CustomWorkshopLevel[];
   plants: CustomWorkshopPlant[];
   zombies: CustomWorkshopZombie[];
 }
+
+export type WorkshopStoreV1 = WorkshopStoreV2;
 
 // Runtime memory caches for zero-latency 60 FPS access
 const spriteDataCache = new Map<string, string>();
@@ -282,7 +443,7 @@ export function resolvePlantDef(id: string): PlantDef {
       hp: custom.hp,
       damage: custom.damage,
       attackInterval: custom.attackInterval,
-      rangeLabel: custom.attackPattern,
+      rangeLabel: custom.attackPattern === 'melee' ? `Melee (${custom.meleeRangeTiles ?? 1.5}c)` : custom.attackPattern,
       isMushroom: false,
       isOuter: custom.plantType === 'outer',
       isGround: false,
@@ -302,12 +463,13 @@ export function resolvePlantDef(id: string): PlantDef {
 export function resolveEnemyDef(id: string): ZombieDef {
   const custom = customZombiesMap.get(id);
   if (custom) {
+    const hatKind = custom.zombatar?.hat;
     const armorType: ZombieDef['armorType'] =
-      custom.accessory === 'cone'
+      custom.accessory === 'cone' || hatKind === 'cone'
         ? 'cone'
-        : custom.accessory === 'bucket'
+        : custom.accessory === 'bucket' || hatKind === 'bucket'
         ? 'bucket'
-        : custom.accessory === 'football_helmet'
+        : custom.accessory === 'football_helmet' || hatKind === 'football' || hatKind === 'viking'
         ? 'helmet'
         : custom.accessory === 'screen_door'
         ? 'shield'
@@ -340,6 +502,80 @@ export function resolveEnemyDef(id: string): ZombieDef {
   return ALL_ENEMIES_DB[id as EnemyId] ?? ALL_ENEMIES_DB.basic;
 }
 
+function clampNum(v: unknown, min: number, max: number, fallback: number): number {
+  if (typeof v !== 'number' || Number.isNaN(v)) return fallback;
+  return Math.max(min, Math.min(max, v));
+}
+
+function sanitizePartSlot(slot: unknown, defaultId: string): ModularPartSlot {
+  const s = (slot && typeof slot === 'object' ? slot : {}) as Partial<ModularPartSlot>;
+  return {
+    enabled: Boolean(s.enabled),
+    sourceId: typeof s.sourceId === 'string' && s.sourceId ? s.sourceId : defaultId,
+    offsetX: clampNum(s.offsetX, -32, 32, 0),
+    offsetY: clampNum(s.offsetY, -32, 32, 0),
+    scale: clampNum(s.scale, 0.5, 1.6, 1),
+    tintColor: typeof s.tintColor === 'string' && s.tintColor ? s.tintColor : '#22c55e',
+    tintStrength: clampNum(s.tintStrength, 0, 0.9, 0),
+  };
+}
+
+export function createDefaultFusionConfig(kind: 'plant' | 'zombie', existing?: ModularFusionConfig): ModularFusionConfig {
+  const def = kind === 'plant' ? 'peashooter' : 'basic';
+  return {
+    head: sanitizePartSlot(existing?.head, kind === 'plant' ? 'bonkchoy' : 'conehead'),
+    eyes: sanitizePartSlot(existing?.eyes, kind === 'plant' ? 'brawny_pea' : 'buckethead'),
+    arms: sanitizePartSlot(existing?.arms, kind === 'plant' ? 'pokra' : 'football'),
+    base: sanitizePartSlot(existing?.base, def),
+  };
+}
+
+export function createDefaultPlantWardrobe(existing?: Partial<PlantWardrobeConfig>): PlantWardrobeConfig {
+  return {
+    pot: existing?.pot || 'none',
+    headTint: existing?.headTint || '#4ade80',
+    headTintStrength: clampNum(existing?.headTintStrength, 0, 0.85, 0),
+    eyes: existing?.eyes || 'default',
+    accessory: existing?.accessory || 'none',
+    accessoryColor: existing?.accessoryColor || '#f59e0b',
+  };
+}
+
+export function createDefaultCustomProjectile(existing?: Partial<CustomProjectileConfig>): CustomProjectileConfig {
+  return {
+    enabled: Boolean(existing?.enabled),
+    dataUrl: existing?.dataUrl,
+    hitboxShape: existing?.hitboxShape === 'circle' ? 'circle' : 'rect',
+    hitboxOffsetX: clampNum(existing?.hitboxOffsetX, -40, 40, 0),
+    hitboxOffsetY: clampNum(existing?.hitboxOffsetY, -40, 40, 0),
+    hitboxWidth: clampNum(existing?.hitboxWidth, 8, 96, 26),
+    hitboxHeight: clampNum(existing?.hitboxHeight, 8, 96, 24),
+    hitboxRadius: clampNum(existing?.hitboxRadius, 4, 54, 14),
+    speed: clampNum(existing?.speed, 180, 950, 420),
+    spinSpeed: clampNum(existing?.spinSpeed, -12, 12, 0),
+    trail: existing?.trail || 'none',
+  };
+}
+
+export function createDefaultZombatarWardrobe(existing?: Partial<ZombatarWardrobeConfig>): ZombatarWardrobeConfig {
+  return {
+    suit: existing?.suit || 'classic',
+    suitColor: existing?.suitColor || '#78350f',
+    tieColor: existing?.tieColor || '#dc2626',
+    hair: existing?.hair || 'bald',
+    hairColor: existing?.hairColor || '#1c1917',
+    hat: existing?.hat || 'none',
+    hatColor: existing?.hatColor || '#f97316',
+    eyes: existing?.eyes || 'normal',
+    glasses: existing?.glasses || 'none',
+    facialHair: existing?.facialHair || 'none',
+    handItem: existing?.handItem || 'none',
+    signText: typeof existing?.signText === 'string' ? existing.signText.slice(0, 20) : '¡BRAINZ!',
+    skinTone: existing?.skinTone || 'classic',
+    auraFx: existing?.auraFx || 'none',
+  };
+}
+
 export function createDefaultWorkshopPlant(seed?: Partial<CustomWorkshopPlant>): CustomWorkshopPlant {
   const uid = `ws_plant_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   return {
@@ -355,6 +591,8 @@ export function createDefaultWorkshopPlant(seed?: Partial<CustomWorkshopPlant>):
     brightness: clampNum(seed?.brightness, 0.6, 1.5, 1),
     scale: clampNum(seed?.scale, 0.6, 1.5, 1),
     passiveFx: seed?.passiveFx || 'none',
+    fusion: createDefaultFusionConfig('plant', seed?.fusion),
+    wardrobe: createDefaultPlantWardrobe(seed?.wardrobe),
     cost: clampNum(seed?.cost, 0, 1000, 125),
     recharge: clampNum(seed?.recharge, 1, 60, 7.5),
     hp: clampNum(seed?.hp, 50, 10000, 350),
@@ -363,7 +601,19 @@ export function createDefaultWorkshopPlant(seed?: Partial<CustomWorkshopPlant>):
     damage: clampNum(seed?.damage, 0, 5000, 28),
     attackInterval: clampNum(seed?.attackInterval, 0.25, 15, 1.35),
     burstCount: clampNum(seed?.burstCount, 1, 6, 1),
+    burstPattern: seed?.burstPattern === 'fan' ? 'fan' : 'burst',
     projectileKind: seed?.projectileKind || 'pea',
+    projectileColor: seed?.projectileColor || '#4ade80',
+    projectileScale: clampNum(seed?.projectileScale, 0.5, 2.0, 1),
+    trailFx: seed?.trailFx || 'none',
+    shootSound: seed?.shootSound || 'plop',
+    cardRarity: seed?.cardRarity || 'common',
+    cardBorderColor: seed?.cardBorderColor || '#22c55e',
+    meleeRangeTiles: clampNum(seed?.meleeRangeTiles, 1, 2, 1.5),
+    meleeDirection: seed?.meleeDirection || 'front',
+    meleeKnockbackPx: clampNum(seed?.meleeKnockbackPx, 0, 140, 0),
+    meleeImpactFx: seed?.meleeImpactFx || 'punch',
+    customProjectile: createDefaultCustomProjectile(seed?.customProjectile),
     onHitEffects: {
       slowPct: clampNum(seed?.onHitEffects?.slowPct, 0, 70, 0),
       freezeSec: clampNum(seed?.onHitEffects?.freezeSec, 0, 6, 0),
@@ -390,6 +640,14 @@ export function createDefaultWorkshopPlant(seed?: Partial<CustomWorkshopPlant>):
 
 export function createDefaultWorkshopZombie(seed?: Partial<CustomWorkshopZombie>): CustomWorkshopZombie {
   const uid = `ws_zombie_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const zombatarSeed: Partial<ZombatarWardrobeConfig> = { ...(seed?.zombatar ?? {}) };
+  if (!seed?.zombatar?.hat && seed?.accessory) {
+    if (seed.accessory === 'cone') zombatarSeed.hat = 'cone';
+    else if (seed.accessory === 'bucket') zombatarSeed.hat = 'bucket';
+    else if (seed.accessory === 'football_helmet') zombatarSeed.hat = 'football';
+    if (seed.accessory === 'flag') zombatarSeed.handItem = 'flag';
+    if (seed.accessory === 'glow_aura') zombatarSeed.auraFx = 'shadows';
+  }
   return {
     id: seed?.id || uid,
     name: seed?.name || 'Zombi Prototipo',
@@ -402,6 +660,10 @@ export function createDefaultWorkshopZombie(seed?: Partial<CustomWorkshopZombie>
     tintStrength: clampNum(seed?.tintStrength, 0, 0.85, 0),
     scale: clampNum(seed?.scale, 0.7, 1.8, 1),
     accessory: seed?.accessory || 'none',
+    fusion: createDefaultFusionConfig('zombie', seed?.fusion),
+    zombatar: createDefaultZombatarWardrobe(zombatarSeed),
+    voiceSound: seed?.voiceSound || 'normal',
+    deathAnim: seed?.deathAnim || 'normal',
     hp: clampNum(seed?.hp, 100, 20000, 320),
     armorHp: clampNum(seed?.armorHp, 0, 15000, 0),
     shieldHp: clampNum(seed?.shieldHp, 0, 15000, 0),
@@ -426,6 +688,9 @@ export function createDefaultWorkshopZombie(seed?: Partial<CustomWorkshopZombie>
 export function createDefaultWorkshopLevel(seed?: Partial<CustomWorkshopLevel>): CustomWorkshopLevel {
   const uid = `ws_level_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const validWorld = seed?.worldId && WORLDS_BY_ID[seed.worldId] ? seed.worldId : WORLDS_DB[0].id;
+  const worldDef = WORLDS_BY_ID[validWorld] ?? WORLDS_DB[0];
+  const defaultTod: WorkshopTimeOfDay =
+    worldDef.timeOfDay === 'night' ? 'night' : worldDef.timeOfDay === 'twilight' ? 'sunset' : 'day';
   return {
     id: seed?.id || uid,
     name: seed?.name || 'Desafío del Taller',
@@ -434,16 +699,35 @@ export function createDefaultWorkshopLevel(seed?: Partial<CustomWorkshopLevel>):
     worldId: validWorld,
     customSkyColor: seed?.customSkyColor,
     customGrassTint: seed?.customGrassTint,
+    timeOfDay: seed?.timeOfDay || defaultTod,
+    weatherParticle:
+      seed?.weatherParticle ||
+      (seed?.conditions?.fogOrSandstorm === 'sandstorm'
+        ? 'sandstorm'
+        : seed?.conditions?.fogOrSandstorm === 'fog'
+        ? 'fog'
+        : 'sunny'),
+    fogDensity: clampNum(seed?.fogDensity, 0, 1, seed?.conditions?.fogOrSandstorm === 'fog' ? 0.55 : 0),
+    tileStyle: seed?.tileStyle || 'default',
+    musicWorldId: seed?.musicWorldId && WORLDS_BY_ID[seed.musicWorldId] ? seed.musicWorldId : validWorld,
+    globalSeedRechargeMult: clampNum(seed?.globalSeedRechargeMult, 0.5, 3.0, 1.0),
+    maxPlantsOnBoard:
+      typeof seed?.maxPlantsOnBoard === 'number' && seed.maxPlantsOnBoard > 0
+        ? Math.max(1, Math.min(45, Math.round(seed.maxPlantsOnBoard)))
+        : null,
+    zombieHpMult: clampNum(seed?.zombieHpMult, 0.5, 5.0, 1.0),
     lanes: seed?.lanes === 6 ? 6 : 5,
-    laneTerrains: Array.isArray(seed?.laneTerrains) && seed.laneTerrains.length >= 6
-      ? seed.laneTerrains.slice(0, 6)
-      : ['grass', 'grass', 'grass', 'grass', 'grass', 'grass'],
+    laneTerrains:
+      Array.isArray(seed?.laneTerrains) && seed.laneTerrains.length >= 6
+        ? seed.laneTerrains.slice(0, 6)
+        : ['grass', 'grass', 'grass', 'grass', 'grass', 'grass'],
     startingSun: clampNum(seed?.startingSun, 0, 9999, 150),
     skySunMode: seed?.skySunMode || 'normal',
     mowerMode: seed?.mowerMode || 'all',
-    mowerLanes: Array.isArray(seed?.mowerLanes) && seed.mowerLanes.length >= 6
-      ? seed.mowerLanes.slice(0, 6)
-      : [true, true, true, true, true, true],
+    mowerLanes:
+      Array.isArray(seed?.mowerLanes) && seed.mowerLanes.length >= 6
+        ? seed.mowerLanes.slice(0, 6)
+        : [true, true, true, true, true, true],
     conditions: {
       maxPlantsLost:
         typeof seed?.conditions?.maxPlantsLost === 'number'
@@ -458,26 +742,34 @@ export function createDefaultWorkshopLevel(seed?: Partial<CustomWorkshopLevel>):
       zombieSpeedMult: clampNum(seed?.conditions?.zombieSpeedMult, 0.5, 2.0, 1.0),
     },
     seedMode: seed?.seedMode || 'all',
-    fixedDeck: Array.isArray(seed?.fixedDeck) && seed.fixedDeck.length > 0
-      ? seed.fixedDeck.slice(0, 8)
-      : ['sunflower', 'peashooter', 'wallnut', 'potatomine', 'bonkchoy'],
-    conveyorPool: Array.isArray(seed?.conveyorPool) && seed.conveyorPool.length > 0
-      ? seed.conveyorPool
-      : [
-          { id: 'peashooter', weight: 3 },
-          { id: 'wallnut', weight: 2 },
-          { id: 'bonkchoy', weight: 2 },
-        ],
+    fixedDeck:
+      Array.isArray(seed?.fixedDeck) && seed.fixedDeck.length > 0
+        ? seed.fixedDeck.slice(0, 8)
+        : ['sunflower', 'peashooter', 'wallnut', 'potatomine', 'bonkchoy'],
+    conveyorPool:
+      Array.isArray(seed?.conveyorPool) && seed.conveyorPool.length > 0
+        ? seed.conveyorPool
+        : [
+            { id: 'peashooter', weight: 3 },
+            { id: 'wallnut', weight: 2 },
+            { id: 'bonkchoy', weight: 2 },
+          ],
     firstZombieRule: seed?.firstZombieRule !== undefined ? Boolean(seed.firstZombieRule) : true,
     waves:
       Array.isArray(seed?.waves) && seed.waves.length > 0
-        ? seed.waves
+        ? seed.waves.map((w) => ({
+            ...w,
+            specialEvent: w.specialEvent || 'none',
+            bossEnemyId: w.bossEnemyId || worldDef.gargantuarId,
+            eventBannerText: w.eventBannerText || '',
+          }))
         : [
             {
               id: 'w1',
               isFlag: false,
               delayAfterPrevSec: 4,
               ambushMidBoard: false,
+              specialEvent: 'none',
               spawns: [{ enemyId: 'basic', count: 1, row: 2, intervalSec: 1.5 }],
             },
             {
@@ -485,6 +777,7 @@ export function createDefaultWorkshopLevel(seed?: Partial<CustomWorkshopLevel>):
               isFlag: false,
               delayAfterPrevSec: 6,
               ambushMidBoard: false,
+              specialEvent: 'none',
               spawns: [
                 { enemyId: 'basic', count: 2, row: 'random', intervalSec: 2.4 },
                 { enemyId: 'conehead', count: 1, row: 'random', intervalSec: 2.5 },
@@ -495,6 +788,7 @@ export function createDefaultWorkshopLevel(seed?: Partial<CustomWorkshopLevel>):
               isFlag: true,
               delayAfterPrevSec: 8,
               ambushMidBoard: false,
+              specialEvent: 'none',
               spawns: [
                 { enemyId: 'flag', count: 1, row: 2, intervalSec: 1 },
                 { enemyId: 'conehead', count: 3, row: 'random', intervalSec: 1.8 },
@@ -505,11 +799,6 @@ export function createDefaultWorkshopLevel(seed?: Partial<CustomWorkshopLevel>):
     preplaced: Array.isArray(seed?.preplaced) ? seed.preplaced : [],
     updatedAt: seed?.updatedAt || Date.now(),
   };
-}
-
-function clampNum(v: unknown, min: number, max: number, fallback: number): number {
-  if (typeof v !== 'number' || Number.isNaN(v)) return fallback;
-  return Math.max(min, Math.min(max, v));
 }
 
 export function sanitizeWorkshopPlant(raw: unknown): CustomWorkshopPlant | null {
@@ -524,6 +813,21 @@ export function sanitizeWorkshopPlant(raw: unknown): CustomWorkshopPlant | null 
       out.customSpriteDataUrl = obj.customSpriteDataUrl;
     } else if (obj.customSpriteDataUrl.startsWith('idb:')) {
       out.customSpriteDataUrl = obj.customSpriteDataUrl;
+    }
+  }
+  if (obj.customProjectile?.dataUrl && typeof obj.customProjectile.dataUrl === 'string') {
+    const projKey = `${safeId}_proj`;
+    if (obj.customProjectile.dataUrl.startsWith('data:image/')) {
+      spriteDataCache.set(projKey, obj.customProjectile.dataUrl);
+      out.customProjectile = {
+        ...createDefaultCustomProjectile(obj.customProjectile),
+        dataUrl: obj.customProjectile.dataUrl,
+      };
+    } else if (obj.customProjectile.dataUrl.startsWith('idb:')) {
+      out.customProjectile = {
+        ...createDefaultCustomProjectile(obj.customProjectile),
+        dataUrl: obj.customProjectile.dataUrl,
+      };
     }
   }
   return out;
@@ -554,7 +858,7 @@ export function sanitizeWorkshopLevel(raw: unknown): CustomWorkshopLevel | null 
   return createDefaultWorkshopLevel({ ...obj, id: safeId });
 }
 
-export function registerWorkshopCatalog(store: WorkshopStoreV1): void {
+export function registerWorkshopCatalog(store: WorkshopStoreV2): void {
   customPlantsMap.clear();
   customZombiesMap.clear();
   customLevelsMap.clear();
@@ -635,19 +939,21 @@ export async function hydrateWorkshopSpritesFromIdb(): Promise<void> {
   });
 }
 
-export function loadWorkshopStore(): WorkshopStoreV1 {
-  const empty: WorkshopStoreV1 = { version: 'workshop_v1', levels: [], plants: [], zombies: [] };
+export function loadWorkshopStore(): WorkshopStoreV2 {
+  const empty: WorkshopStoreV2 = { version: 'workshop_v2', levels: [], plants: [], zombies: [] };
   try {
     if (typeof localStorage === 'undefined') {
       registerWorkshopCatalog(empty);
       return empty;
     }
-    const raw = localStorage.getItem(WORKSHOP_STORAGE_KEY);
+    const rawV2 = localStorage.getItem(WORKSHOP_STORAGE_KEY);
+    const rawLegacy = !rawV2 ? localStorage.getItem(LEGACY_WORKSHOP_STORAGE_KEY) : null;
+    const raw = rawV2 ?? rawLegacy;
     if (!raw) {
       registerWorkshopCatalog(empty);
       return empty;
     }
-    const parsed = JSON.parse(raw) as Partial<WorkshopStoreV1>;
+    const parsed = JSON.parse(raw) as Partial<WorkshopStoreV2>;
     const levels = Array.isArray(parsed.levels)
       ? parsed.levels.map(sanitizeWorkshopLevel).filter((x): x is CustomWorkshopLevel => Boolean(x))
       : [];
@@ -657,7 +963,11 @@ export function loadWorkshopStore(): WorkshopStoreV1 {
     const zombies = Array.isArray(parsed.zombies)
       ? parsed.zombies.map(sanitizeWorkshopZombie).filter((x): x is CustomWorkshopZombie => Boolean(x))
       : [];
-    const store: WorkshopStoreV1 = { version: 'workshop_v1', levels, plants, zombies };
+    const store: WorkshopStoreV2 = { version: 'workshop_v2', levels, plants, zombies };
+    if (rawLegacy && !rawV2) {
+      // Auto-migrate workshop_v1 -> workshop_v2 on first load
+      return saveWorkshopStore(store);
+    }
     registerWorkshopCatalog(store);
     return store;
   } catch {
@@ -666,27 +976,39 @@ export function loadWorkshopStore(): WorkshopStoreV1 {
   }
 }
 
-export function saveWorkshopStore(store: WorkshopStoreV1): WorkshopStoreV1 {
-  const normalized: WorkshopStoreV1 = {
-    version: 'workshop_v1',
+export function saveWorkshopStore(store: WorkshopStoreV2): WorkshopStoreV2 {
+  const normalized: WorkshopStoreV2 = {
+    version: 'workshop_v2',
     levels: store.levels.map(sanitizeWorkshopLevel).filter((x): x is CustomWorkshopLevel => Boolean(x)),
     plants: store.plants.map(sanitizeWorkshopPlant).filter((x): x is CustomWorkshopPlant => Boolean(x)),
     zombies: store.zombies.map(sanitizeWorkshopZombie).filter((x): x is CustomWorkshopZombie => Boolean(x)),
   };
 
-  // Offload large base64 sprites to IndexedDB if payload grows large, keeping lightweight idb:<id> refs in localStorage
-  const toPersist: WorkshopStoreV1 = {
-    version: 'workshop_v1',
+  // Offload large base64 sprites & custom projectiles to IndexedDB
+  const toPersist: WorkshopStoreV2 = {
+    version: 'workshop_v2',
     levels: normalized.levels,
     plants: normalized.plants.map((p) => {
+      let nextP = p;
       if (p.customSpriteDataUrl?.startsWith('data:image/')) {
         spriteDataCache.set(p.id, p.customSpriteDataUrl);
         if (p.customSpriteDataUrl.length > 28000) {
           void putSpriteInIdb(p.id, p.customSpriteDataUrl);
-          return { ...p, customSpriteDataUrl: `idb:${p.id}` };
+          nextP = { ...nextP, customSpriteDataUrl: `idb:${p.id}` };
         }
       }
-      return p;
+      if (p.customProjectile?.dataUrl?.startsWith('data:image/')) {
+        const projKey = `${p.id}_proj`;
+        spriteDataCache.set(projKey, p.customProjectile.dataUrl);
+        if (p.customProjectile.dataUrl.length > 20000) {
+          void putSpriteInIdb(projKey, p.customProjectile.dataUrl);
+          nextP = {
+            ...nextP,
+            customProjectile: { ...nextP.customProjectile!, dataUrl: `idb:${projKey}` },
+          };
+        }
+      }
+      return nextP;
     }),
     zombies: normalized.zombies.map((z) => {
       if (z.customSpriteDataUrl?.startsWith('data:image/')) {
@@ -706,15 +1028,23 @@ export function saveWorkshopStore(store: WorkshopStoreV1): WorkshopStoreV1 {
     try {
       localStorage.setItem(WORKSHOP_STORAGE_KEY, JSON.stringify(toPersist));
     } catch {
-      // Quota fallback: offload ALL sprites to IndexedDB and store slim references
-      const ultraSlim: WorkshopStoreV1 = {
+      const ultraSlim: WorkshopStoreV2 = {
         ...toPersist,
         plants: toPersist.plants.map((p) => {
+          let nextP = p;
           if (p.customSpriteDataUrl?.startsWith('data:image/')) {
             void putSpriteInIdb(p.id, p.customSpriteDataUrl);
-            return { ...p, customSpriteDataUrl: `idb:${p.id}` };
+            nextP = { ...nextP, customSpriteDataUrl: `idb:${p.id}` };
           }
-          return p;
+          if (p.customProjectile?.dataUrl?.startsWith('data:image/')) {
+            const projKey = `${p.id}_proj`;
+            void putSpriteInIdb(projKey, p.customProjectile.dataUrl);
+            nextP = {
+              ...nextP,
+              customProjectile: { ...nextP.customProjectile!, dataUrl: `idb:${projKey}` },
+            };
+          }
+          return nextP;
         }),
         zombies: toPersist.zombies.map((z) => {
           if (z.customSpriteDataUrl?.startsWith('data:image/')) {
@@ -753,22 +1083,28 @@ export function exportWorkshopBundleCode(bundle: {
   plants?: CustomWorkshopPlant[];
   zombies?: CustomWorkshopZombie[];
 }): string {
-  // Resolve idb:<id> refs back into full DataURLs for portable export codes
   const resolvePlant = (p: CustomWorkshopPlant): CustomWorkshopPlant => {
     const resolved = getWorkshopSpriteDataUrl(p.customSpriteDataUrl ?? p.id);
-    return resolved ? { ...p, customSpriteDataUrl: resolved } : p;
+    const resolvedProj = getWorkshopSpriteDataUrl(p.customProjectile?.dataUrl ?? `${p.id}_proj`);
+    return {
+      ...p,
+      ...(resolved ? { customSpriteDataUrl: resolved } : {}),
+      ...(p.customProjectile && resolvedProj
+        ? { customProjectile: { ...p.customProjectile, dataUrl: resolvedProj } }
+        : {}),
+    };
   };
   const resolveZombie = (z: CustomWorkshopZombie): CustomWorkshopZombie => {
     const resolved = getWorkshopSpriteDataUrl(z.customSpriteDataUrl ?? z.id);
     return resolved ? { ...z, customSpriteDataUrl: resolved } : z;
   };
   const payload = {
-    version: 'workshop_v1',
+    version: 'workshop_v2',
     levels: bundle.levels ?? [],
     plants: (bundle.plants ?? []).map(resolvePlant),
     zombies: (bundle.zombies ?? []).map(resolveZombie),
   };
-  return `PVZW1:${utf8ToBase64(JSON.stringify(payload))}`;
+  return `PVZW2:${utf8ToBase64(JSON.stringify(payload))}`;
 }
 
 export function exportWorkshopBundleJson(bundle: {
@@ -796,7 +1132,9 @@ export function importWorkshopBundleCode(
   try {
     const jsonText = trimmed.startsWith('{')
       ? trimmed
-      : base64ToUtf8(trimmed.startsWith('PVZW1:') ? trimmed.slice(6) : trimmed);
+      : base64ToUtf8(
+          trimmed.startsWith('PVZW2:') || trimmed.startsWith('PVZW1:') ? trimmed.slice(6) : trimmed,
+        );
     const parsed = JSON.parse(jsonText) as Record<string, unknown>;
     if (!parsed || typeof parsed !== 'object') {
       return { ok: false, error: 'Estructura inválida.' };
@@ -825,6 +1163,26 @@ export function getAllSelectablePlantIdsWithWorkshop(): string[] {
 
 export function getAllSelectableEnemyIdsWithWorkshop(): string[] {
   return [...SELECTABLE_ENEMY_ORDER, ...Array.from(customZombiesMap.keys())];
+}
+
+export function getSeedCardFrameStyle(id: string): { borderClass: string; customColor?: string } {
+  const custom = customPlantsMap.get(id);
+  if (!custom) return { borderClass: '' };
+  switch (custom.cardRarity) {
+    case 'rare':
+      return { borderClass: 'border-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.35)]' };
+    case 'epic':
+      return { borderClass: 'border-purple-400 shadow-[0_0_10px_rgba(192,132,252,0.4)]' };
+    case 'legendary':
+      return { borderClass: 'border-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.5)]' };
+    case 'custom':
+      return {
+        borderClass: 'shadow-[0_0_8px_rgba(255,255,255,0.2)]',
+        customColor: custom.cardBorderColor || '#22c55e',
+      };
+    default:
+      return { borderClass: 'border-emerald-500/70' };
+  }
 }
 
 // Hydrate Workshop store immediately on module load

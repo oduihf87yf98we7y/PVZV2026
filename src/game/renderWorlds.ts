@@ -766,9 +766,20 @@ export function drawStaticHorizonLayer(
   const th = getWorldTheme(sim.worldId);
   const wId = sim.worldId;
 
+  const effectiveTod = sim.workshopTimeOfDay ?? sim.timeOfDay;
+
   // Sky Gradient tuned to world & timeOfDay
   const skyGrad = ctx.createLinearGradient(0, 0, 0, GRID_ORIGIN_Y + 8);
-  if (sim.timeOfDay === 'night' && th.celestial === 'sun') {
+  if (effectiveTod === 'sunset') {
+    skyGrad.addColorStop(0, '#3b0764');
+    skyGrad.addColorStop(0.48, '#db2777');
+    skyGrad.addColorStop(0.82, '#f97316');
+    skyGrad.addColorStop(1, '#fde047');
+  } else if (effectiveTod === 'storm') {
+    skyGrad.addColorStop(0, '#090d16');
+    skyGrad.addColorStop(0.55, '#1e293b');
+    skyGrad.addColorStop(1, '#334155');
+  } else if (effectiveTod === 'night' && th.celestial === 'sun') {
     skyGrad.addColorStop(0, '#070a19');
     skyGrad.addColorStop(0.6, darkenHex(th.skyMid, 0.55));
     skyGrad.addColorStop(1, darkenHex(th.skyBot, 0.45));
@@ -1055,8 +1066,34 @@ export function renderLiveSceneOverlay(
   const th = getWorldTheme(sim.worldId);
   const wId = sim.worldId;
 
+  const effectiveTod = sim.workshopTimeOfDay ?? sim.timeOfDay;
   // Celestial Body Layer
-  if (th.celestial === 'earth') {
+  if (effectiveTod === 'storm') {
+    // Dark storm clouds + occasional distant lightning pulse
+    const flash = Math.sin(t * 2.1) > 0.94 ? 0.25 : 0;
+    if (flash > 0) {
+      ctx.fillStyle = `rgba(224,242,254,${flash})`;
+      ctx.fillRect(0, 0, CANVAS_W, GRID_ORIGIN_Y);
+    }
+    ctx.fillStyle = 'rgba(15,23,42,0.72)';
+    for (let c = 0; c < 6; c++) {
+      const cx = ((c * 240 + t * 22) % (CANVAS_W + 180)) - 90;
+      const cy = 22 + (c % 2) * 14;
+      ctx.beginPath();
+      ctx.arc(cx - 20, cy + 4, 18, 0, Math.PI * 2);
+      ctx.arc(cx + 4, cy - 4, 24, 0, Math.PI * 2);
+      ctx.arc(cx + 28, cy + 4, 18, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (effectiveTod === 'sunset') {
+    const sx = CANVAS_W - 180;
+    const sy = GRID_ORIGIN_Y - 18;
+    ctx.fillStyle = 'rgba(251,146,60,0.28)';
+    ctx.beginPath();
+    ctx.arc(sx, sy, 48, Math.PI, 0);
+    ctx.fill();
+    drawShadedCircle(ctx, sx, sy, 28, '#fb923c', '#facc15', 0, false);
+  } else if (th.celestial === 'earth') {
     // Moon Base Z: GIANT BLUE EARTH IN THE SKY (NO MOON!)
     const ex = CANVAS_W - 180;
     const ey = 54;
@@ -1141,7 +1178,7 @@ export function renderLiveSceneOverlay(
       ctx.arc(jx, jy, 10, Math.PI, 0);
       ctx.fill();
     }
-  } else if (sim.timeOfDay !== 'day' || th.celestial === 'moon') {
+  } else if (effectiveTod !== 'day' || th.celestial === 'moon') {
     const mx = CANVAS_W - 140;
     const my = 44;
     drawShadedCircle(ctx, mx, my, 23, '#fef9c3', '#fde68a', 0, false);
@@ -1319,6 +1356,7 @@ export function drawWorldTile(
   x: number,
   y: number,
   hasWater: boolean,
+  tileStyle?: 'default' | 'checker' | 'ice' | 'lava' | 'neon',
 ): void {
   const th = getWorldTheme(worldId);
   const even = (r + c) % 2 === 0;
@@ -1333,6 +1371,54 @@ export function drawWorldTile(
     ctx.quadraticCurveTo(x + 30, y + 20, x + 48, y + 26);
     ctx.stroke();
     return;
+  }
+
+  if (tileStyle && tileStyle !== 'default') {
+    if (tileStyle === 'checker') {
+      ctx.fillStyle = even ? '#f8fafc' : '#1e293b';
+      ctx.fillRect(x, y, CELL_W, CELL_H);
+      ctx.strokeStyle = even ? 'rgba(15,23,42,0.2)' : 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 1, y + 1, CELL_W - 2, CELL_H - 2);
+      return;
+    }
+    if (tileStyle === 'ice') {
+      ctx.fillStyle = even ? '#cffafe' : '#bae6fd';
+      ctx.fillRect(x, y, CELL_W, CELL_H);
+      ctx.strokeStyle = 'rgba(14,116,144,0.32)';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(x + 1, y + 1, CELL_W - 2, CELL_H - 2);
+      ctx.beginPath();
+      ctx.moveTo(x + 14, y + 20);
+      ctx.lineTo(x + 42, y + 36);
+      ctx.lineTo(x + 28, y + 66);
+      ctx.stroke();
+      return;
+    }
+    if (tileStyle === 'lava') {
+      ctx.fillStyle = even ? '#450a0a' : '#292524';
+      ctx.fillRect(x, y, CELL_W, CELL_H);
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(x + 2, y + 2, CELL_W - 4, CELL_H - 4);
+      ctx.strokeStyle = 'rgba(250,204,21,0.45)';
+      ctx.beginPath();
+      ctx.moveTo(x + 12, y + 18);
+      ctx.lineTo(x + CELL_W * 0.55, y + CELL_H * 0.52);
+      ctx.lineTo(x + CELL_W - 14, y + CELL_H - 18);
+      ctx.stroke();
+      return;
+    }
+    if (tileStyle === 'neon') {
+      ctx.fillStyle = even ? '#13072e' : '#090218';
+      ctx.fillRect(x, y, CELL_W, CELL_H);
+      ctx.strokeStyle = even ? '#00f5d4' : '#f72585';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x + 4, y + 4, CELL_W - 8, CELL_H - 8);
+      ctx.fillStyle = even ? 'rgba(0,245,212,0.1)' : 'rgba(247,37,133,0.1)';
+      ctx.fillRect(x + 8, y + 8, CELL_W - 16, CELL_H - 16);
+      return;
+    }
   }
 
   ctx.fillStyle = even ? th.tileA : th.tileB;

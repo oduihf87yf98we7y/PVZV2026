@@ -4,8 +4,13 @@ import { useI18n } from '../game/i18n';
 import { PLANT_ORDER } from '../game/plantsData';
 import { LevelConfig, PlantId } from '../game/types';
 import { useDeviceMode } from '../game/useDeviceMode';
-import { resolvePlantDef } from '../game/workshopData';
-import { ALL_ENEMIES_DB } from '../game/zombiesData';
+import {
+  getAllSelectablePlantIdsWithWorkshop,
+  getSeedCardFrameStyle,
+  isWorkshopPlantId,
+  resolveEnemyDef,
+  resolvePlantDef,
+} from '../game/workshopData';
 import { PlantThumb, ZombieThumb } from './SpriteThumb';
 
 interface SeedSelectProps {
@@ -74,10 +79,15 @@ export function SeedSelect({
     }
   };
 
+  const allAvailableIds = getAllSelectablePlantIdsWithWorkshop() as PlantId[];
+  const unlockedWithWorkshop = Array.from(
+    new Set<PlantId>([...unlockedPlants, ...allAvailableIds.filter((id) => isWorkshopPlantId(id))]),
+  );
+
   const loadSavedDeck = (slotIdx: number) => {
     if (isLockedMode || isConveyorMode) return;
     const saved = savedDecks[slotIdx] ?? [];
-    const valid = saved.filter((id) => unlockedPlants.includes(id)).slice(0, effectiveLimit);
+    const valid = saved.filter((id) => unlockedWithWorkshop.includes(id)).slice(0, effectiveLimit);
     if (valid.length === 0) {
       setDeckMessage(`El Mazo ${slotIdx + 1} está vacío.`);
       return;
@@ -92,7 +102,7 @@ export function SeedSelect({
     setDeckMessage(`Mazo ${slotIdx + 1} guardado.`);
   };
 
-  const visiblePlants = PLANT_ORDER.filter((id) => {
+  const visiblePlants = allAvailableIds.filter((id) => {
     if (!filterText.trim()) return true;
     const def = resolvePlantDef(id);
     const q = filterText.toLowerCase();
@@ -167,6 +177,7 @@ export function SeedSelect({
           <button
             type="button"
             data-start="true"
+            data-testid="seed-start-battle-btn"
             disabled={!isConveyorMode && deck.length === 0}
             onClick={() =>
               onStartBattle(
@@ -174,7 +185,7 @@ export function SeedSelect({
                 deck.includes('imitater') ? imitaterTargetId : undefined,
               )
             }
-            className="flex min-h-[42px] sm:min-h-[44px] items-center gap-2 rounded-xl bg-emerald-600 px-4 sm:px-5 py-2 text-xs sm:text-base font-bold font-display text-white shadow-lg transition-colors hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
+            className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl bg-emerald-600 px-4 sm:px-5 py-2 text-xs sm:text-base font-bold font-display text-white shadow-lg transition-colors hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
           >
             <Play className="h-4 w-4 sm:h-5 sm:w-5 fill-current" />
             {isConveyorMode ? t('startConveyor') : `${t('startDefend')} (${deck.length}/${effectiveLimit})`}
@@ -257,6 +268,7 @@ export function SeedSelect({
                     const def = resolvePlantDef(pid);
                     const isIm = pid === 'imitater';
                     const effDef = isIm ? resolvePlantDef(imitaterTargetId) : def;
+                    const frame = getSeedCardFrameStyle(isIm ? imitaterTargetId : pid);
                     return (
                       <div key={`${pid}-${idx}`} className="relative">
                         <button
@@ -264,7 +276,10 @@ export function SeedSelect({
                           disabled={isLockedMode}
                           onClick={() => togglePlant(pid)}
                           aria-label={`Quitar ${def.name}`}
-                          className={`flex ${device.isMobileUI ? 'h-16 p-1' : 'h-20 p-1.5'} w-full flex-col items-center justify-between rounded-lg border border-emerald-500/70 bg-stone-800 hover:bg-stone-700 disabled:hover:bg-stone-800`}
+                          style={frame.customColor ? { borderColor: frame.customColor } : undefined}
+                          className={`flex ${device.isMobileUI ? 'h-16 p-1' : 'h-20 p-1.5'} w-full flex-col items-center justify-between rounded-lg border ${
+                            frame.borderClass || 'border-emerald-500/70'
+                          } bg-stone-800 hover:bg-stone-700 disabled:hover:bg-stone-800`}
                         >
                           <PlantThumb plantId={isIm ? imitaterTargetId : pid} size={device.isMobileUI ? 28 : 34} />
                           <span className="w-full truncate text-center text-[10px] sm:text-[11px] font-semibold text-stone-100">
@@ -306,8 +321,9 @@ export function SeedSelect({
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
                 {visiblePlants.map((id) => {
                   const def = resolvePlantDef(id);
-                  const unlocked = unlockedPlants.includes(id);
+                  const unlocked = isWorkshopPlantId(id) || unlockedPlants.includes(id);
                   const selected = deck.includes(id);
+                  const frame = getSeedCardFrameStyle(id);
 
                   return (
                     <button
@@ -315,11 +331,14 @@ export function SeedSelect({
                       type="button"
                       disabled={!unlocked || (!selected && deck.length >= effectiveLimit)}
                       onClick={() => togglePlant(id)}
+                      style={frame.customColor && !selected ? { borderColor: frame.customColor } : undefined}
                       className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors ${
                         !unlocked
                           ? 'cursor-not-allowed border-stone-800/50 bg-stone-900/30 opacity-40'
                           : selected
                           ? 'border-emerald-400 bg-emerald-950/60'
+                          : frame.borderClass
+                          ? `${frame.borderClass} bg-stone-900 hover:bg-stone-800`
                           : 'border-stone-800 bg-stone-900 hover:border-stone-600 hover:bg-stone-800'
                       }`}
                     >
@@ -351,8 +370,7 @@ export function SeedSelect({
             </p>
             <div className="mt-4 space-y-2.5 max-h-[520px] overflow-y-auto pr-1">
               {level.previewEnemies.map((eId) => {
-                const zDef = ALL_ENEMIES_DB[eId];
-                if (!zDef) return null;
+                const zDef = resolveEnemyDef(eId);
                 const count = level.waves.filter((w) => w.enemyId === eId).length;
                 return (
                   <div

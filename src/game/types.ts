@@ -760,6 +760,10 @@ export interface WaveSpawnEntry {
   isFlag?: boolean;
   dropsPlantFood?: boolean;
   ambushMidBoard?: boolean;
+  specialEvent?: 'none' | 'sun_storm' | 'ambush' | 'blackout_fog' | 'boss_entrance';
+  bossEnemyId?: string;
+  eventBannerText?: string;
+  eventOnly?: boolean;
 }
 
 export type LevelMode =
@@ -1022,6 +1026,8 @@ export interface ZombieInstance {
   customCoinReward?: number;
   customPoisonDps?: number;
   customPoisonTimer?: number;
+  customDeathAnim?: 'normal' | 'confetti' | 'ash' | 'smoke';
+  customVoiceSound?: 'normal' | 'deep' | 'high' | 'metallic' | 'chicken' | 'silent';
 }
 
 export interface Projectile {
@@ -1177,6 +1183,20 @@ export interface Projectile {
   armorBonusMult?: number; // iron_thistle +60% vs armor/helmets
   appliesCustomPoisonDps?: number;
   appliesCustomPoisonSec?: number;
+  customColor?: string;
+  customScale?: number;
+  customTrail?: 'none' | 'fire' | 'ice' | 'stars' | 'poison' | 'electric';
+  customSpinSpeed?: number;
+  spinAngle?: number;
+  customSpriteRef?: string;
+  customHitbox?: {
+    shape: 'rect' | 'circle';
+    offsetX: number;
+    offsetY: number;
+    width: number;
+    height: number;
+    radius: number;
+  };
 }
 
 export interface SunOrb {
@@ -1348,6 +1368,7 @@ export interface MuzzleFlash {
 
 export interface GameSimulationState {
   mode: 'campaign' | 'sandbox';
+  isTutorial?: boolean;
   worldId: string;
   levelNum: number;
   timeOfDay: TimeOfDay;
@@ -1440,6 +1461,15 @@ export interface GameSimulationState {
   workshopSkyColor?: string;
   workshopGrassTint?: string;
   skySunRateMode?: 'normal' | 'fast' | 'slow' | 'none';
+  workshopTimeOfDay?: 'day' | 'sunset' | 'night' | 'storm';
+  workshopWeatherParticle?: 'sunny' | 'rain' | 'snow' | 'sandstorm' | 'ash' | 'fog';
+  workshopFogDensity?: number;
+  workshopTileStyle?: 'default' | 'checker' | 'ice' | 'lava' | 'neon';
+  workshopMusicWorldId?: string;
+  workshopSeedRechargeMult?: number;
+  workshopMaxPlantsOnBoard?: number | null;
+  workshopZombieHpMult?: number;
+  blackoutFogTimer?: number;
   loseReason?: string;
 }
 

@@ -51,6 +51,7 @@ import {
   compactInPlace,
   computeShovelRefund,
   createGameSimulation,
+  createWorkshopSimulation,
   damagePlant,
   damageZombie,
   executeMetalLettuceSwap,
@@ -97,7 +98,18 @@ import {
   unlockCreatorPlantFromDay7,
   unlockWorldWithKey,
 } from './storage';
-import { PlantInstance } from './types';
+import {
+  LEGACY_WORKSHOP_STORAGE_KEY,
+  WORKSHOP_STORAGE_KEY,
+  createDefaultWorkshopLevel,
+  createDefaultWorkshopPlant,
+  createDefaultWorkshopZombie,
+  exportWorkshopBundleCode,
+  importWorkshopBundleCode,
+  loadWorkshopStore,
+  registerWorkshopCatalog,
+} from './workshopData';
+import { PlantId, PlantInstance } from './types';
 
 test('Catalog invariants: 185 plants (6 starters + 114 L1/L5/L9 world + 65 shop, zero overlap), 287 selectable enemies (59 base + 152 world specials + 38 Zombisteins + 38 Zombots), 38 worlds, 380 levels, WaveDirector rules', () => {
   assert.equal(PLANT_ORDER.length, 185);
@@ -1856,5 +1868,258 @@ test('23. Universal First-Zombie Death Gate across worlds (plant kill & lawnmowe
   // Step 3.5s -> remaining waves re-baselined to +3.0s resume Z2!
   for (let i = 0; i < 70; i++) stepSimulation(mowerSim, 0.05);
   assert.ok(mowerSim.zombies.filter((z) => !z.isDead).length >= 1);
+});
+
+test('24. Workshop v2 migration, Modular Fusion/Zombatar roundtrip, Functional Melee, Custom Projectile Hitbox & Mini-World rules', () => {
+  // 1) localStorage workshop_v1 -> workshop_v2 auto-migration
+  const mem = new Map<string, string>();
+  (globalThis as unknown as { localStorage: Storage }).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      mem.set(k, v);
+    },
+    removeItem: (k: string) => {
+      mem.delete(k);
+    },
+    clear: () => mem.clear(),
+    key: () => null,
+    length: 0,
+  };
+
+  const legacyPlant = createDefaultWorkshopPlant({
+    id: 'ws_plant_melee_tester',
+    name: 'Puño Dual',
+    cost: 100,
+    recharge: 10,
+    attackPattern: 'melee',
+    damage: 80,
+    attackInterval: 0.5,
+    meleeRangeTiles: 1.8,
+    meleeDirection: 'both',
+    meleeKnockbackPx: 65,
+    meleeImpactFx: 'shockwave',
+    fusion: {
+      head: { enabled: true, sourceId: 'bonkchoy', offsetX: 2, offsetY: -4, scale: 1.1, tintColor: '#ef4444', tintStrength: 0.4 },
+    },
+    wardrobe: {
+      pot: 'lava',
+      headTint: '#f97316',
+      headTintStrength: 0.35,
+      eyes: 'laser',
+      accessory: 'ninja_band',
+      accessoryColor: '#0ea5e9',
+    },
+    cardRarity: 'legendary',
+  });
+
+  const projPlant = createDefaultWorkshopPlant({
+    id: 'ws_plant_hitbox_tester',
+    name: 'Láser Hitbox',
+    cost: 100,
+    recharge: 8,
+    attackPattern: 'straight',
+    damage: 55,
+    attackInterval: 0.6,
+    burstCount: 3,
+    burstPattern: 'fan',
+    customProjectile: {
+      enabled: true,
+      hitboxShape: 'circle',
+      hitboxOffsetX: 0,
+      hitboxOffsetY: -60,
+      hitboxWidth: 30,
+      hitboxHeight: 30,
+      hitboxRadius: 48,
+      speed: 520,
+      spinSpeed: 6,
+      trail: 'electric',
+    },
+  });
+
+  const customZombie = createDefaultWorkshopZombie({
+    id: 'ws_zombie_zombatar_tester',
+    name: 'Zombatar Rey',
+    hp: 400,
+    armorHp: 200,
+    voiceSound: 'deep',
+    deathAnim: 'confetti',
+    zombatar: {
+      suit: 'medieval',
+      suitColor: '#7c3aed',
+      tieColor: '#facc15',
+      hair: 'mohawk',
+      hairColor: '#ec4899',
+      hat: 'crown',
+      hatColor: '#f59e0b',
+      eyes: 'laser',
+      glasses: 'visor',
+      facialHair: 'long_beard',
+      handItem: 'sign',
+      signText: 'HOLA TALLER',
+      skinTone: 'ice_blue',
+      auraFx: 'lightning',
+    },
+  });
+
+  const miniWorldLevel = createDefaultWorkshopLevel({
+    id: 'ws_level_miniworld_test',
+    name: 'Tormenta de Prueba',
+    worldId: 'dark_ages',
+    timeOfDay: 'storm',
+    weatherParticle: 'rain',
+    fogDensity: 0.4,
+    tileStyle: 'neon',
+    musicWorldId: 'neon_mixtape_tour',
+    globalSeedRechargeMult: 2.0,
+    maxPlantsOnBoard: 2,
+    zombieHpMult: 2.0,
+    startingSun: 1000,
+    firstZombieRule: false,
+    waves: [
+      {
+        id: 'w_storm',
+        isFlag: true,
+        delayAfterPrevSec: 0.2,
+        ambushMidBoard: false,
+        specialEvent: 'sun_storm',
+        eventBannerText: 'LLUVIA SOLAR!',
+        spawns: [{ enemyId: 'ws_zombie_zombatar_tester', count: 1, row: 2, intervalSec: 1.0 }],
+      },
+      {
+        id: 'w_fog',
+        isFlag: false,
+        delayAfterPrevSec: 0.4,
+        ambushMidBoard: false,
+        specialEvent: 'blackout_fog',
+        spawns: [{ enemyId: 'basic', count: 1, row: 2, intervalSec: 1.0 }],
+      },
+    ],
+  });
+
+  mem.set(
+    LEGACY_WORKSHOP_STORAGE_KEY,
+    JSON.stringify({
+      version: 'workshop_v1',
+      levels: [miniWorldLevel],
+      plants: [legacyPlant, projPlant],
+      zombies: [customZombie],
+    }),
+  );
+
+  const migrated = loadWorkshopStore();
+  assert.equal(migrated.version, 'workshop_v2');
+  assert.ok(mem.has(WORKSHOP_STORAGE_KEY));
+  assert.equal(migrated.plants[0].attackPattern, 'melee');
+  assert.equal(migrated.plants[0].wardrobe?.pot, 'lava');
+  assert.equal(migrated.plants[1].customProjectile?.hitboxShape, 'circle');
+  assert.equal(migrated.zombies[0].zombatar?.hat, 'crown');
+  assert.equal(migrated.zombies[0].deathAnim, 'confetti');
+  assert.equal(migrated.levels[0].tileStyle, 'neon');
+  assert.equal(migrated.levels[0].maxPlantsOnBoard, 2);
+
+  // PVZW2 export / import roundtrip
+  const code = exportWorkshopBundleCode({
+    levels: [miniWorldLevel],
+    plants: [legacyPlant, projPlant],
+    zombies: [customZombie],
+  });
+  assert.ok(code.startsWith('PVZW2:'));
+  const imported = importWorkshopBundleCode(code);
+  assert.equal(imported.ok, true);
+  if (imported.ok) {
+    assert.equal(imported.plants[0].meleeDirection, 'both');
+    assert.equal(imported.plants[1].customProjectile?.hitboxRadius, 48);
+    assert.equal(imported.zombies[0].zombatar?.signText, 'HOLA TALLER');
+    assert.equal(imported.levels[0].musicWorldId, 'neon_mixtape_tour');
+  }
+
+  registerWorkshopCatalog(migrated);
+
+  // 2) Blank workshop level (0 spawns) must NOT instant-win!
+  const blankLevel = createDefaultWorkshopLevel({
+    id: 'ws_level_blank_test',
+    waves: [],
+  });
+  const blankSim = createWorkshopSimulation(blankLevel, ['peashooter']);
+  for (let i = 0; i < 10; i++) stepSimulation(blankSim, 0.05);
+  assert.equal(blankSim.phase, 'playing');
+
+  // 3) Functional Melee (meleeDirection: 'both', knockback) & Mini-World rules
+  const sim = createWorkshopSimulation(miniWorldLevel, [
+    legacyPlant.id as PlantId,
+    projPlant.id as PlantId,
+  ]);
+  assert.equal(sim.workshopMaxPlantsOnBoard, 2);
+  assert.equal(sim.workshopSeedRechargeMult, 2.0);
+
+  // Plant melee at (2,4) & projectile tester at (2,1) -> board reaches maxPlantsOnBoard = 2
+  assert.equal(plantSeedAt(sim, 0, 2, 4).ok, true);
+  assert.equal(plantSeedAt(sim, 1, 2, 1).ok, true);
+  assert.equal(canPlantAt(sim, legacyPlant.id as PlantId, 0, 0), false); // blocked by maxPlantsOnBoard: 2!
+
+  const plantCenterX = gridToPixel(2, 4).x;
+  const zFront = spawnZombie(sim, 'buckethead', 2, plantCenterX + 80);
+  const zBack = spawnZombie(sim, 'conehead', 2, plantCenterX - 80);
+  const frontStartHp = zFront.hp + zFront.armorHp;
+  const backStartHp = zBack.hp + zBack.armorHp;
+  const frontStartX = zFront.x;
+  const backStartX = zBack.x;
+
+  // Step 0.6s -> melee hits BOTH front and back and knocks them outward!
+  // Also with globalSeedRechargeMult=2.0, 0.6s advances recharge by ~1.2s (cooldownRemaining <= 8.85)
+  for (let i = 0; i < 12; i++) stepSimulation(sim, 0.05);
+  assert.ok(sim.seedSlots[0].cooldownRemaining <= 8.9, 'globalSeedRechargeMult=2.0 must recharge 2x faster');
+  assert.ok(zFront.hp + zFront.armorHp < frontStartHp, 'Melee must hit zombie in front');
+  assert.ok(zBack.hp + zBack.armorHp < backStartHp, 'Melee with direction=both must hit zombie behind');
+  assert.ok(zFront.x > frontStartX, 'Melee knockback pushes front zombie right');
+  assert.ok(zBack.x < backStartX, 'Melee knockback pushes back zombie left');
+
+  // 4) Fan burst + customProjectile hitbox offsetY=-60 & radius=48 hits zombie in lane above (row 1)!
+  const zAbove = spawnZombie(sim, 'buckethead', 1, gridToPixel(1, 2).x);
+  const aboveStartHp = zAbove.hp + zAbove.armorHp;
+  const shooter = sim.grid[2][1].inner!;
+  shooter.attackTimer = 0.02;
+  for (let i = 0; i < 20; i++) stepSimulation(sim, 0.05);
+  assert.ok(zAbove.hp + zAbove.armorHp < aboveStartHp, 'Custom projectile fan + hitbox should damage row-1 zombie');
+
+  // 5) Mini-World Wave 1 (sun_storm + zombieHpMult=2.0 custom Zombatar) & Wave 2 (blackout_fog)
+  // Step forward so both waves have triggered (w1 at ~1.2s, w2 at ~2.6s)
+  for (let i = 0; i < 60; i++) stepSimulation(sim, 0.05);
+  const spawnedZombatar = sim.zombies.find((z) => z.customWorkshopId === customZombie.id);
+  assert.ok(spawnedZombatar, 'Zombatar zombie must spawn from Wave 1');
+  assert.equal(spawnedZombatar.maxHp, 800); // 400 * 2.0 zombieHpMult
+  assert.ok((sim.blackoutFogTimer ?? 0) > 0, 'Wave 2 blackout_fog must activate blackoutFogTimer');
+  assert.ok(sim.suns.length >= 1, 'Wave 1 sun_storm must drop bonus sun orbs');
+});
+
+test('Tutorial mode keeps phase=playing with empty spawnQueue and allows immediate seed planting', () => {
+  const sim = createGameSimulation({
+    mode: 'campaign',
+    worldId: 'ancient_egypt',
+    levelNum: 1,
+    selectedPlants: ['sunflower', 'peashooter'],
+  });
+  sim.isTutorial = true;
+  sim.spawnQueue = [];
+  sim.totalSpawns = 0;
+  sim.graceTimer = 999999;
+  sim.sun = 150;
+
+  // Step multiple frames before player interacts: phase must remain 'playing'
+  for (let i = 0; i < 20; i++) {
+    stepSimulation(sim, 0.05);
+  }
+  assert.equal(sim.phase, 'playing');
+
+  // Plant Girasol (50) at (2, 1) and Lanzaguisantes (100) at (2, 2)
+  const r1 = plantSeedAt(sim, 0, 2, 1);
+  assert.equal(r1.ok, true);
+  assert.equal(sim.sun, 100);
+  assert.equal(sim.grid[2][1].inner?.id, 'sunflower');
+
+  const r2 = plantSeedAt(sim, 1, 2, 2);
+  assert.equal(r2.ok, true);
+  assert.equal(sim.sun, 0);
+  assert.equal(sim.grid[2][2].inner?.id, 'peashooter');
 });
 

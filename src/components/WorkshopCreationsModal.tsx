@@ -66,7 +66,7 @@ export function WorkshopCreationsModal({
     try {
       await navigator.clipboard.writeText(code);
       setCopiedKey(key);
-      setStatusMsg('Código PVZW1 copiado al portapapeles.');
+      setStatusMsg('Código PVZW2 copiado al portapapeles.');
       setTimeout(() => setCopiedKey(null), 2000);
     } catch {
       setImportText(code);
@@ -87,7 +87,7 @@ export function WorkshopCreationsModal({
       return Array.from(map.values());
     };
     const next: WorkshopStoreV1 = {
-      version: 'workshop_v1',
+      version: 'workshop_v2',
       levels: upsertById(store.levels, res.levels),
       plants: upsertById(store.plants, res.plants),
       zombies: upsertById(store.zombies, res.zombies),
@@ -111,29 +111,29 @@ export function WorkshopCreationsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4 backdrop-blur-sm">
-      <div className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border-2 border-amber-700/70 bg-gradient-to-b from-amber-950 via-stone-900 to-stone-950 text-amber-50 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 sm:p-4 backdrop-blur-sm">
+      <div className="flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border-2 border-amber-700/70 bg-gradient-to-b from-amber-950 via-stone-900 to-stone-950 text-amber-50 shadow-2xl">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-800/60 bg-amber-950/60 px-4 py-3">
-          <div>
-            <h2 className="font-display text-lg sm:text-xl font-bold text-amber-200">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-800/60 bg-amber-950/60 px-3 py-2 sm:px-4 sm:py-3">
+          <div className="min-w-0">
+            <h2 className="truncate font-display text-base sm:text-xl font-bold text-amber-200">
               Mis Creaciones del Taller
             </h2>
-            <p className="text-xs text-amber-300/80">
+            <p className="text-[11px] sm:text-xs text-amber-300/80 truncate">
               {store.levels.length} niveles • {store.plants.length} plantas • {store.zombies.length} zombis
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-stone-700 bg-stone-800 p-1.5 text-stone-300 hover:bg-stone-700"
+            className="flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-lg border border-stone-700 bg-stone-800 p-1.5 text-stone-300 hover:bg-stone-700"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Tabs */}
-        <div className="flex flex-wrap gap-1.5 border-b border-amber-800/40 bg-stone-900/80 px-4 py-2">
+        {/* Single-line horizontal scrollable tabs */}
+        <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-amber-800/40 bg-stone-900/80 px-3 py-1.5 sm:px-4 sm:py-2 no-scrollbar">
           {(
             [
               { id: 'levels', label: `Niveles (${store.levels.length})` },
@@ -146,7 +146,7 @@ export function WorkshopCreationsModal({
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
+              className={`min-h-[36px] shrink-0 whitespace-nowrap rounded-lg border px-3 py-1 text-xs font-bold transition ${
                 tab === item.id
                   ? 'border-amber-400 bg-amber-600/35 text-amber-100'
                   : 'border-stone-700 bg-stone-800 text-stone-300 hover:bg-stone-700'
@@ -158,13 +158,13 @@ export function WorkshopCreationsModal({
         </div>
 
         {statusMsg && (
-          <div className="border-b border-emerald-700/50 bg-emerald-950/60 px-4 py-2 text-xs font-semibold text-emerald-200">
+          <div className="shrink-0 border-b border-emerald-700/50 bg-emerald-950/60 px-3 py-1.5 text-xs font-semibold text-emerald-200 sm:px-4">
             {statusMsg}
           </div>
         )}
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto p-4">
+        <div className="min-h-0 flex-1 overflow-y-auto p-2.5 sm:p-4">
           {tab === 'levels' && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {store.levels.length === 0 ? (
@@ -395,7 +395,7 @@ export function WorkshopCreationsModal({
               <div className="rounded-xl border border-amber-700/50 bg-stone-900/80 p-4">
                 <h3 className="font-bold text-amber-200">Exportar Todo el Taller</h3>
                 <p className="mt-1 text-xs text-stone-300">
-                  Comparte tus niveles, plantas, zombis y sprites personalizados como código compacto PVZW1 o archivo .json.
+                  Comparte tus niveles, plantas, zombis, fusiones, vestuarios y proyectiles como código PVZW2 o archivo .json.
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
@@ -417,7 +417,7 @@ export function WorkshopCreationsModal({
                     className="flex items-center gap-1.5 rounded-xl border border-sky-600/60 bg-sky-700/30 px-4 py-2 text-xs font-bold text-sky-100 hover:bg-sky-700/50"
                   >
                     {copiedKey === 'all' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                    Exportar Todo (Código PVZW1)
+                    Exportar Todo (Código PVZW2)
                   </button>
                 </div>
               </div>
@@ -425,13 +425,13 @@ export function WorkshopCreationsModal({
               <div className="rounded-xl border border-emerald-700/50 bg-stone-900/80 p-4">
                 <h3 className="font-bold text-emerald-200">Importar Niveles, Plantas o Zombis</h3>
                 <p className="mt-1 text-xs text-stone-300">
-                  Pega un código <code className="text-amber-300">PVZW1:...</code> o contenido JSON, o selecciona un archivo <code className="text-amber-300">.json</code>.
+                  Pega un código <code className="text-amber-300">PVZW2:...</code>, <code className="text-amber-300">PVZW1:...</code> o contenido JSON, o selecciona un archivo <code className="text-amber-300">.json</code>.
                 </p>
                 <textarea
                   rows={4}
                   value={importText}
                   onChange={(e) => setImportText(e.target.value)}
-                  placeholder="Pega aquí tu código PVZW1:... o JSON"
+                  placeholder="Pega aquí tu código PVZW2:..., PVZW1:... o JSON"
                   className="mt-2 w-full rounded-xl border border-stone-700 bg-stone-950 p-2.5 font-mono text-xs text-amber-100"
                 />
                 <div className="mt-2 flex flex-wrap gap-2">

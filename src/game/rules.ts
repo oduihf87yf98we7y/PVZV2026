@@ -504,6 +504,19 @@ export function createWorkshopSimulation(
     cumTime += Math.max(0, Number(w.delayAfterPrevSec) || 0);
     let localTime = cumTime;
     let firstInWave = true;
+    const hasEvent = Boolean(w.specialEvent && w.specialEvent !== 'none');
+    if (w.spawns.length === 0 && hasEvent) {
+      spawnQueue.push({
+        time: Number(localTime.toFixed(2)),
+        enemyId: 'basic',
+        isFlag: Boolean(w.isFlag),
+        ambushMidBoard: Boolean(w.ambushMidBoard),
+        specialEvent: w.specialEvent,
+        bossEnemyId: w.bossEnemyId,
+        eventBannerText: w.eventBannerText,
+        eventOnly: true,
+      });
+    }
     for (const sp of w.spawns) {
       const cnt = Math.max(1, Math.round(sp.count || 1));
       const interval = Math.max(0.15, Number(sp.intervalSec) || 1.2);
@@ -514,6 +527,9 @@ export function createWorkshopSimulation(
           row: sp.row === 'random' ? undefined : Math.max(0, Math.min(rows - 1, Number(sp.row))),
           isFlag: Boolean(w.isFlag && firstInWave),
           ambushMidBoard: Boolean(w.ambushMidBoard),
+          specialEvent: firstInWave ? w.specialEvent : undefined,
+          bossEnemyId: firstInWave ? w.bossEnemyId : undefined,
+          eventBannerText: firstInWave ? w.eventBannerText : undefined,
         });
         firstInWave = false;
         localTime += interval;
@@ -626,7 +642,24 @@ export function createWorkshopSimulation(
     workshopSkyColor: level.customSkyColor,
     workshopGrassTint: level.customGrassTint,
     skySunRateMode: level.skySunMode,
+    workshopTimeOfDay: level.timeOfDay ?? (worldDef.timeOfDay === 'night' ? 'night' : 'day'),
+    workshopWeatherParticle:
+      level.weatherParticle ??
+      (level.conditions.fogOrSandstorm === 'fog'
+        ? 'fog'
+        : level.conditions.fogOrSandstorm === 'sandstorm'
+        ? 'sandstorm'
+        : 'sunny'),
+    workshopFogDensity: level.fogDensity ?? (level.conditions.fogOrSandstorm === 'fog' ? 0.55 : 0),
+    workshopTileStyle: level.tileStyle ?? 'default',
+    workshopMusicWorldId: level.musicWorldId ?? worldDef.id,
+    workshopSeedRechargeMult: level.globalSeedRechargeMult ?? 1.0,
+    workshopMaxPlantsOnBoard: level.maxPlantsOnBoard ?? null,
+    workshopZombieHpMult: level.zombieHpMult ?? 1.0,
+    blackoutFogTimer: 0,
   };
+
+  soundEngine.setMusicTheme(sim.workshopMusicWorldId || sim.worldId);
 
   for (const item of level.preplaced) {
     if (item.row < 0 || item.row >= rows || item.col < 0 || item.col >= COLS) continue;
@@ -898,6 +931,23 @@ export function canPlantAt(
     if (targetId !== 'imitater') return canPlantAt(sim, targetId, row, col);
   }
   const def = resolvePlantDef(plantId);
+  if (
+    sim.workshopMaxPlantsOnBoard !== null &&
+    sim.workshopMaxPlantsOnBoard !== undefined &&
+    sim.workshopMaxPlantsOnBoard > 0 &&
+    !def.isTilePlant
+  ) {
+    let boardPlants = 0;
+    for (let rr = 0; rr < rows; rr++) {
+      for (let cc = 0; cc < COLS; cc++) {
+        const cCell = sim.grid[rr]?.[cc];
+        if (!cCell) continue;
+        if (cCell.inner && cCell.inner.hp > 0) boardPlants++;
+        if (cCell.outer && cCell.outer.hp > 0) boardPlants++;
+      }
+    }
+    if (boardPlants >= sim.workshopMaxPlantsOnBoard) return false;
+  }
   const cell = sim.grid[row]?.[col];
   if (!cell) return false;
 
@@ -1304,18 +1354,22 @@ export function spawnZombie(
   const wsZombie = isWorkshopZombieId(enemyId) ? getWorkshopZombie(enemyId) : undefined;
   const clampedRow = Math.max(0, Math.min(rows - 1, row));
   const isZombot = Boolean(def.isZomboss);
+  const hpMult = sim.workshopZombieHpMult && sim.workshopZombieHpMult > 0 ? sim.workshopZombieHpMult : 1;
+  const effHp = Math.round(def.hp * hpMult);
+  const effArmor = Math.round(def.armorHp * hpMult);
+  const effShield = Math.round((def.shieldHp ?? 0) * hpMult);
   const z: ZombieInstance = {
     uid: allocUid(sim),
     id: enemyId,
     row: clampedRow,
     x,
     yOffset: 0,
-    hp: def.hp,
-    maxHp: def.hp,
-    armorHp: def.armorHp,
-    maxArmorHp: def.armorHp,
-    shieldHp: def.shieldHp ?? 0,
-    maxShieldHp: def.shieldHp ?? 0,
+    hp: effHp,
+    maxHp: effHp,
+    armorHp: effArmor,
+    maxArmorHp: effArmor,
+    shieldHp: effShield,
+    maxShieldHp: effShield,
     armorType: def.armorType,
     baseSpeed: def.speed,
     eatDps: def.eatDps,
@@ -1432,10 +1486,15 @@ export function spawnZombie(
     customWorkshopId: wsZombie?.id,
     customHitboxScale: wsZombie?.hitboxScale,
     customCoinReward: wsZombie?.coinReward,
+    customDeathAnim: wsZombie?.deathAnim,
+    customVoiceSound: wsZombie?.voiceSound,
   };
   sim.zombies.push(z);
   if (enemyId === 'zombie_wasp') {
     sim.guardianWasps.push(z);
+  }
+  if (wsZombie?.voiceSound && wsZombie.voiceSound !== 'silent') {
+    soundEngine.playZombieVoice(wsZombie.voiceSound, 'spawn');
   }
   return z;
 }
@@ -1995,7 +2054,20 @@ function handleZombieZeroHp(sim: GameSimulationState, z: ZombieInstance): void {
   sim.score += z.isZomboss ? 1500 : z.isGargantuar ? 500 : 100;
 
   const zy = simGridToPixel(sim, z.row, 0).y;
-  spawnParticles(sim, z.x, zy, '#a3e635', 8, 80);
+  if (z.customDeathAnim === 'confetti') {
+    const cols = ['#f43f5e', '#facc15', '#38bdf8', '#4ade80', '#a855f7'];
+    for (const cCol of cols) spawnParticles(sim, z.x, zy - 12, cCol, 4, 150);
+  } else if (z.customDeathAnim === 'ash') {
+    spawnParticles(sim, z.x, zy - 10, '#475569', 14, 90);
+    spawnParticles(sim, z.x, zy - 14, '#f97316', 5, 110);
+  } else if (z.customDeathAnim === 'smoke') {
+    spawnParticles(sim, z.x, zy - 10, '#cbd5e1', 16, 85);
+  } else {
+    spawnParticles(sim, z.x, zy, '#a3e635', 8, 80);
+  }
+  if (z.customVoiceSound && z.customVoiceSound !== 'silent') {
+    soundEngine.playZombieVoice(z.customVoiceSound, 'death');
+  }
 
   if (z.customWorkshopId) {
     const wsZ = getWorkshopZombie(z.customWorkshopId);
@@ -4919,6 +4991,7 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
   if (sim.globalLightTimer > 0) sim.globalLightTimer = Math.max(0, sim.globalLightTimer - dt);
   if (sim.flagBannerTimer > 0) sim.flagBannerTimer = Math.max(0, sim.flagBannerTimer - dt);
   if (sim.cameraShakeTimer > 0) sim.cameraShakeTimer = Math.max(0, sim.cameraShakeTimer - dt);
+  if ((sim.blackoutFogTimer ?? 0) > 0) sim.blackoutFogTimer = Math.max(0, (sim.blackoutFogTimer ?? 0) - dt);
 
   // Weather cycle (Level 8 Chaos runs 2x faster & longer)
   const chaosWeatherCooldown = sim.levelMode === 'chaos' ? 13 : 26;
@@ -4992,7 +5065,10 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
       }
     }
   }
-  const chronoSlow = (sim.zombies.some((z) => !z.isDead && z.id === 'chrono_saboteur') ? 0.6 : 1.0) * (hasChronoSage ? 1.3 : 1.0);
+  const chronoSlow =
+    (sim.zombies.some((z) => !z.isDead && z.id === 'chrono_saboteur') ? 0.6 : 1.0) *
+    (hasChronoSage ? 1.3 : 1.0) *
+    (sim.workshopSeedRechargeMult ?? 1.0);
   for (const slot of sim.seedSlots) {
     if (slot.cooldownRemaining > 0) {
       slot.cooldownRemaining = Math.max(0, slot.cooldownRemaining - dt * chronoSlow);
@@ -5083,6 +5159,41 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
       sim.flagBannerTimer = 3.0;
       sim.flagBannerText = '¡SE ACERCA UNA GRAN OLEADA DE ZOMBIS!';
     }
+
+    if (entry.specialEvent && entry.specialEvent !== 'none') {
+      if (entry.specialEvent === 'sun_storm') {
+        sim.flagBannerTimer = 2.8;
+        sim.flagBannerText = entry.eventBannerText || '☀ ¡TORMENTA DE SOLES!';
+        for (let sIdx = 0; sIdx < 4; sIdx++) {
+          sim.suns.push(allocSunOrb(sim, GRID_ORIGIN_X + 120 + sIdx * 210, 35, originY + 90 + (sIdx % 2) * 140, 50, true, 10));
+        }
+      } else if (entry.specialEvent === 'ambush') {
+        sim.flagBannerTimer = 2.8;
+        sim.flagBannerText = entry.eventBannerText || '⚠ ¡EMBOSCADA SORPRESA!';
+        for (let aIdx = 0; aIdx < 3; aIdx++) {
+          const aRow = (row + aIdx) % rows;
+          const ax = simGridToPixel(sim, aRow, 4 + (aIdx % 3)).x;
+          spawnZombie(sim, 'basic', aRow, ax);
+          spawnParticles(sim, ax, simGridToPixel(sim, aRow, 4).y, '#a855f7', 12, 95);
+        }
+      } else if (entry.specialEvent === 'blackout_fog') {
+        sim.blackoutFogTimer = 14.0;
+        sim.flagBannerTimer = 3.0;
+        sim.flagBannerText = entry.eventBannerText || '🌫 ¡APAGÓN DE NIEBLA!';
+      } else if (entry.specialEvent === 'boss_entrance') {
+        sim.cameraShakeTimer = 0.65;
+        sim.cameraShakeIntensity = 7;
+        sim.flagBannerTimer = 3.4;
+        sim.flagBannerText = entry.eventBannerText || '💀 ¡ENTRADA DE JEFE!';
+        const bossId = (entry.bossEnemyId || 'gargantuar') as EnemyId;
+        spawnZombie(sim, bossId, Math.floor(rows / 2), CANVAS_W - 15, true);
+      }
+    }
+
+    if (entry.eventOnly) {
+      continue;
+    }
+
     const spawnX = entry.ambushMidBoard
       ? simGridToPixel(sim, row, 4 + Math.floor(Math.random() * 2)).x
       : CANVAS_W - 15;
@@ -5505,11 +5616,14 @@ export function stepSimulation(sim: GameSimulationState, rawDt: number): void {
     return;
   }
 
-  // Victory condition (campaign or Workshop timed survival)
-  if (sim.mode === 'campaign') {
+  // Victory condition (campaign or Workshop timed survival; skipped in TutorialBoard which manages its own step progression)
+  if (sim.mode === 'campaign' && !sim.isTutorial) {
     const survivedOk =
       sim.surviveSeconds !== null && sim.surviveSeconds !== undefined && sim.battleTime >= sim.surviveSeconds;
-    const wavesClearedOk = sim.spawnQueue.length === 0 && sim.zombies.every((z) => z.isDead || z.hypnotized);
+    const wavesClearedOk =
+      (!sim.workshopLevelId || sim.totalSpawns > 0) &&
+      sim.spawnQueue.length === 0 &&
+      sim.zombies.every((z) => z.isDead || z.hypnotized);
     if (survivedOk || wavesClearedOk) {
       sim.phase = 'victory';
       soundEngine.playVictory();
@@ -5866,6 +5980,24 @@ function stepSinglePlant(
           const perShotDmg = ws.damage * dmgMult;
           const bursts = Math.max(1, Math.min(6, ws.burstCount));
 
+          const customProj = ws.customProjectile;
+          const projSpeed = customProj?.enabled ? customProj.speed : 470;
+          const projColor = ws.projectileColor;
+          const projScale = ws.projectileScale ?? 1;
+          const projTrail = customProj?.enabled ? customProj.trail : (ws.trailFx ?? 'none');
+          const projSpin = customProj?.enabled ? customProj.spinSpeed : 0;
+          const projSpriteRef = customProj?.enabled ? (customProj.dataUrl || `${ws.id}_proj`) : undefined;
+          const projHitbox = customProj?.enabled
+            ? {
+                shape: customProj.hitboxShape,
+                offsetX: customProj.hitboxOffsetX,
+                offsetY: customProj.hitboxOffsetY,
+                width: customProj.hitboxWidth,
+                height: customProj.hitboxHeight,
+                radius: customProj.hitboxRadius,
+              }
+            : undefined;
+
           if (
             ws.attackPattern === 'straight' ||
             ws.attackPattern === 'lobbed' ||
@@ -5887,9 +6019,12 @@ function stepSinglePlant(
                 ? 4
                 : 1,
             );
+            const isFan = ws.burstPattern === 'fan' && bursts > 1;
             for (let k = 0; k < bursts; k++) {
+              const fanVy = isFan ? (k - (bursts - 1) / 2) * 75 : 0;
+              const startX = isFan ? px.x + 20 : px.x + 20 + k * 14;
               sim.projectiles.push(
-                makeProj(sim, projKind, r, px.x + 20 + k * 14, px.y - 8, 470, 0, perShotDmg, {
+                makeProj(sim, projKind, r, startX, px.y - 8, projSpeed, fanVy, perShotDmg, {
                   isFire,
                   isIce,
                   isElectric,
@@ -5906,34 +6041,50 @@ function stepSinglePlant(
                   pushbackPx: ws.onHitEffects.pushbackPx > 0 ? ws.onHitEffects.pushbackPx : undefined,
                   boomerangOriginX: isBoomerang ? px.x : undefined,
                   boomerangReturning: isBoomerang ? false : undefined,
+                  customColor: projColor,
+                  customScale: projScale,
+                  customTrail: projTrail,
+                  customSpinSpeed: projSpin,
+                  spinAngle: 0,
+                  customSpriteRef: projSpriteRef,
+                  customHitbox: projHitbox,
                 }),
               );
             }
-            sim.muzzleFlashes.push({ x: px.x + 22, y: px.y - 8, color: ws.tintColor || '#bef264', life: 0.14, maxLife: 0.14, radius: 13 });
-            soundEngine.playShoot();
+            sim.muzzleFlashes.push({ x: px.x + 22, y: px.y - 8, color: projColor || ws.tintColor || '#bef264', life: 0.14, maxLife: 0.14, radius: 13 });
+            soundEngine.playCustomShoot(ws.shootSound ?? 'plop');
             return;
           }
 
           if (ws.attackPattern === 'melee') {
+            const rangeTiles = Math.max(0.8, Math.min(2.5, ws.meleeRangeTiles ?? 1));
+            const rangePx = rangeTiles * CELL_W;
+            const dir = ws.meleeDirection ?? 'front';
             const meleeTargets = sim.zombies
-              .filter(
-                (z) =>
-                  !z.isDead &&
-                  !z.hypnotized &&
-                  z.row === r &&
-                  !z.underground &&
-                  !z.paragliding &&
-                  z.x >= px.x - 20 &&
-                  z.x <= px.x + 1.55 * CELL_W,
-              )
-              .sort((a, b) => a.x - b.x)
-              .slice(0, 2);
+              .filter((z) => {
+                if (z.isDead || z.hypnotized || z.row !== r || z.underground || z.paragliding) return false;
+                if (dir === 'front') return z.x >= px.x - 24 && z.x <= px.x + rangePx;
+                if (dir === 'back') return z.x <= px.x + 24 && z.x >= px.x - rangePx;
+                return Math.abs(z.x - px.x) <= rangePx;
+              })
+              .sort((a, b) => Math.abs(a.x - px.x) - Math.abs(b.x - px.x))
+              .slice(0, 3);
             if (meleeTargets.length > 0) {
               p.attackTimer = ws.attackInterval;
-              p.attackAnimTimer = 0.24;
+              p.attackAnimTimer = 0.28;
+              const impactFx = ws.meleeImpactFx ?? 'punch';
+              const fxCol =
+                impactFx === 'slash'
+                  ? '#f8fafc'
+                  : impactFx === 'shockwave'
+                  ? '#38bdf8'
+                  : impactFx === 'bite'
+                  ? '#a855f7'
+                  : (ws.projectileColor || '#fde047');
               for (const tz of meleeTargets) {
                 const rm = rollMeleeOpts({ isFire, isIce, isElectric, ignoreShield: ws.onHitEffects.ignoreShields });
                 damageZombie(sim, tz, perShotDmg * rm.mult, rm.opts);
+                spawnParticles(sim, tz.x, px.y - 6, fxCol, impactFx === 'shockwave' ? 12 : 7, 110);
                 if (ws.onHitEffects.slowPct > 0 && tz.ccImmunityTimer <= 0) {
                   tz.slowAmount = Math.max(tz.slowAmount, ws.onHitEffects.slowPct / 100);
                   tz.slowTimer = Math.max(tz.slowTimer, 4.0);
@@ -5945,14 +6096,19 @@ function stepSinglePlant(
                   tz.customPoisonDps = ws.onHitEffects.poisonDps;
                   tz.customPoisonTimer = ws.onHitEffects.poisonSec;
                 }
-                if (ws.onHitEffects.pushbackPx > 0) {
-                  tz.x = Math.min(CANVAS_W - 20, tz.x + ws.onHitEffects.pushbackPx);
+                const knockPx = Math.max(ws.meleeKnockbackPx ?? 0, ws.onHitEffects.pushbackPx);
+                if (knockPx > 0) {
+                  const wsTz = tz.customWorkshopId ? getWorkshopZombie(tz.customWorkshopId) : undefined;
+                  if (!wsTz?.immunities.knockbackImmune) {
+                    const sign = tz.x >= px.x ? 1 : -1;
+                    tz.x = Math.max(GRID_ORIGIN_X, Math.min(CANVAS_W - 20, tz.x + knockPx * sign));
+                  }
                 }
                 if (ws.onHitEffects.chainElectric) {
                   triggerLightningChain(sim, tz.row, tz.x, Math.round(perShotDmg * 0.5), 2);
                 }
               }
-              soundEngine.playHit();
+              soundEngine.playCustomShoot(ws.shootSound ?? 'whip');
             }
             return;
           }
@@ -5983,7 +6139,7 @@ function stepSinglePlant(
                 }
               }
               sim.fumeClouds.push({ kind: isFire ? 'fire' : 'thyme', x: px.x, y: px.y, radius: 1.55 * CELL_W, life: 0.3, maxLife: 0.3 });
-              soundEngine.playHit();
+              soundEngine.playCustomShoot(ws.shootSound ?? 'explosion');
             }
             return;
           }
@@ -5992,12 +6148,13 @@ function stepSinglePlant(
             if (sim.zombies.some((z) => !z.isDead && !z.hypnotized)) {
               p.attackTimer = ws.attackInterval;
               p.attackAnimTimer = 0.25;
+              const spdFactor = projSpeed / 470;
               const dirs: Array<[number, number]> = [
-                [0, -340],
-                [0, 340],
-                [-340, 0],
-                [290, -180],
-                [290, 180],
+                [0, -340 * spdFactor],
+                [0, 340 * spdFactor],
+                [-340 * spdFactor, 0],
+                [290 * spdFactor, -180 * spdFactor],
+                [290 * spdFactor, 180 * spdFactor],
               ];
               for (const [vx, vy] of dirs) {
                 sim.projectiles.push(
@@ -6012,10 +6169,17 @@ function stepSinglePlant(
                     appliesCustomPoisonDps: ws.onHitEffects.poisonDps > 0 ? ws.onHitEffects.poisonDps : undefined,
                     appliesCustomPoisonSec: ws.onHitEffects.poisonSec > 0 ? ws.onHitEffects.poisonSec : undefined,
                     pushbackPx: ws.onHitEffects.pushbackPx > 0 ? ws.onHitEffects.pushbackPx : undefined,
+                    customColor: projColor,
+                    customScale: projScale,
+                    customTrail: projTrail,
+                    customSpinSpeed: projSpin,
+                    spinAngle: 0,
+                    customSpriteRef: projSpriteRef,
+                    customHitbox: projHitbox,
                   }),
                 );
               }
-              soundEngine.playShoot();
+              soundEngine.playCustomShoot(ws.shootSound ?? 'plop');
             }
             return;
           }
@@ -8879,6 +9043,22 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
 
     pr.x += pr.vx * dt;
     pr.y += pr.vy * dt;
+    if (pr.customSpinSpeed) {
+      pr.spinAngle = (pr.spinAngle ?? 0) + pr.customSpinSpeed * dt;
+    }
+    if (pr.customTrail && pr.customTrail !== 'none' && Math.random() < dt * 16) {
+      const tCol =
+        pr.customTrail === 'fire'
+          ? '#f97316'
+          : pr.customTrail === 'ice'
+          ? '#38bdf8'
+          : pr.customTrail === 'stars'
+          ? '#fde047'
+          : pr.customTrail === 'poison'
+          ? '#a855f7'
+          : '#22d3ee';
+      spawnParticles(sim, pr.x, pr.y, tCol, 1, 24);
+    }
 
     // Update row dynamically for angled/diagonal shots (e.g. chili_flame, agave_boomerang)
     if (pr.vy !== 0) {
@@ -9149,19 +9329,49 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
       }
     }
 
-    // Row-Bucket Spatial Partitioning lookup across candidate rows [pr.row - 1 .. pr.row + 1]
-    const candRowStart = Math.max(0, pr.row - 1);
-    const candRowEnd = Math.min(rows - 1, pr.row + 1);
+    // Row-Bucket Spatial Partitioning lookup across candidate rows (wider if customHitbox spans tall vertical area)
+    const rowSpan = pr.customHitbox ? 2 : 1;
+    const candRowStart = Math.max(0, pr.row - rowSpan);
+    const candRowEnd = Math.min(rows - 1, pr.row + rowSpan);
     let scarecrowTarget: ZombieInstance | undefined;
     let normalTarget: ZombieInstance | undefined;
 
     for (let br = candRowStart; br <= candRowEnd; br++) {
       const bucket = ROW_BUCKETS[br];
-      const laneDeltaY = Math.abs(simGridToPixel(sim, br, 0).y - pr.y);
-      if (laneDeltaY > 46) continue;
+      const rowCenterY = simGridToPixel(sim, br, 0).y;
+      if (!pr.customHitbox) {
+        const laneDeltaY = Math.abs(rowCenterY - pr.y);
+        if (laneDeltaY > 46) continue;
+      }
       for (let bi = 0; bi < bucket.length; bi++) {
         const z = bucket[bi];
         if (z.isDead || z.hypnotized || pr.hitUids.includes(z.uid)) continue;
+        const hw = getZombieHitboxHalfWidth(z);
+        let hitsX = Math.abs(z.x - pr.x) <= hw;
+        let hitsBox = hitsX;
+        if (pr.customHitbox) {
+          const hx = pr.x + pr.customHitbox.offsetX;
+          const hy = pr.y + pr.customHitbox.offsetY;
+          const zbTop = rowCenterY - 44 * z.scale * (z.customHitboxScale ?? 1);
+          const zbBot = rowCenterY + 28;
+          const zbLeft = z.x - hw;
+          const zbRight = z.x + hw;
+          if (pr.customHitbox.shape === 'rect') {
+            const pHalfW = pr.customHitbox.width * 0.5;
+            const pHalfH = pr.customHitbox.height * 0.5;
+            hitsBox =
+              hx + pHalfW >= zbLeft &&
+              hx - pHalfW <= zbRight &&
+              hy + pHalfH >= zbTop &&
+              hy - pHalfH <= zbBot;
+          } else {
+            const closestX = Math.max(zbLeft, Math.min(hx, zbRight));
+            const closestY = Math.max(zbTop, Math.min(hy, zbBot));
+            const distSq = (hx - closestX) ** 2 + (hy - closestY) ** 2;
+            hitsBox = distSq <= pr.customHitbox.radius ** 2;
+          }
+          hitsX = hitsBox;
+        }
         if (!scarecrowTarget && z.id === 'halloween_scarecrow' && z.row === pr.row && Math.abs(z.x - pr.x) <= 32) {
           scarecrowTarget = z;
         }
@@ -9183,7 +9393,8 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
             pr.kind === 'agave_boomerang') &&
           (!z.submerged || pr.kind === 'thorn_homing' || pr.kind === 'sonic_ring' || pr.isLobbed) &&
           (z.stealthRevealed || pr.kind === 'sonic_ring' || pr.piercing || pr.kind === 'spectral_seed') &&
-          Math.abs(z.x - pr.x) <= getZombieHitboxHalfWidth(z)
+          hitsBox &&
+          hitsX
         ) {
           normalTarget = z;
         }

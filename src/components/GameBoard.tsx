@@ -54,7 +54,12 @@ import {
   triggerPlantFood,
 } from '../game/rules';
 import { GameSimulationState, LevelConfig, PlantId } from '../game/types';
-import { CustomWorkshopLevel, resolveEnemyDef, resolvePlantDef } from '../game/workshopData';
+import {
+  CustomWorkshopLevel,
+  getSeedCardFrameStyle,
+  resolveEnemyDef,
+  resolvePlantDef,
+} from '../game/workshopData';
 import { PlantThumb } from './SpriteThumb';
 
 export interface VictoryOutcome {
@@ -160,6 +165,16 @@ export function GameBoard({
     plantsLostCount: simRef.current.plantsLost,
     maxPlantsLost: simRef.current.maxPlantsLost ?? null,
     loseReason: simRef.current.loseReason ?? null,
+    boardPlantCount: simRef.current.grid.reduce(
+      (acc, row) =>
+        acc +
+        row.reduce(
+          (rAcc, c) => rAcc + (c.inner && c.inner.hp > 0 ? 1 : 0) + (c.outer && c.outer.hp > 0 ? 1 : 0),
+          0,
+        ),
+      0,
+    ),
+    maxPlantsOnBoard: simRef.current.workshopMaxPlantsOnBoard ?? null,
   }));
   const device = useDeviceMode();
   const isCompact = device.isMobileUI;
@@ -218,6 +233,16 @@ export function GameBoard({
     const nextLost = sim.plantsLost;
     const nextMaxLost = sim.maxPlantsLost ?? null;
     const nextLoseReason = sim.loseReason ?? null;
+    const nextBoardPlants = sim.grid.reduce(
+      (acc, row) =>
+        acc +
+        row.reduce(
+          (rAcc, c) => rAcc + (c.inner && c.inner.hp > 0 ? 1 : 0) + (c.outer && c.outer.hp > 0 ? 1 : 0),
+          0,
+        ),
+      0,
+    );
+    const nextMaxOnBoard = sim.workshopMaxPlantsOnBoard ?? null;
 
     setHud((prev) => {
       const slotsSame =
@@ -252,6 +277,8 @@ export function GameBoard({
         prev.plantsLostCount === nextLost &&
         prev.maxPlantsLost === nextMaxLost &&
         prev.loseReason === nextLoseReason &&
+        prev.boardPlantCount === nextBoardPlants &&
+        prev.maxPlantsOnBoard === nextMaxOnBoard &&
         slotsSame &&
         queueSame
       ) {
@@ -279,6 +306,8 @@ export function GameBoard({
         plantsLostCount: nextLost,
         maxPlantsLost: nextMaxLost,
         loseReason: nextLoseReason,
+        boardPlantCount: nextBoardPlants,
+        maxPlantsOnBoard: nextMaxOnBoard,
       };
     });
   };
@@ -300,6 +329,7 @@ export function GameBoard({
   useEffect(() => {
     return () => {
       clearAllBattleTimersAndEntities(simRef.current);
+      soundEngine.setMusicTheme('modern_day');
     };
   }, [level.worldId, level.levelNum, workshopLevel?.id]);
 
@@ -333,7 +363,7 @@ export function GameBoard({
     let lastPausedQuality = settingsRef.current.quality;
 
     const loop = (now: number) => {
-      const rawDt = (now - lastTs) / 1000;
+      const rawDt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
       lastTs = now;
       if (rawDt > 0.0005 && rawDt < 0.25) {
         const instFps = 1 / rawDt;
@@ -751,6 +781,7 @@ export function GameBoard({
               const ready = slot.cooldownRemaining <= 0;
               const affordable = hud.sun >= cost;
               const active = selectedSlot === idx;
+              const frame = getSeedCardFrameStyle(slot.plantId);
               const pct =
                 slot.cooldownTotal > 0 ? Math.min(100, (slot.cooldownRemaining / slot.cooldownTotal) * 100) : 0;
 
@@ -765,6 +796,7 @@ export function GameBoard({
                     setPlantFoodActive(false);
                   }}
                   title={showKeyHints ? `${def.name} (${cost} soles) [${idx + 1}]` : `${def.name} (${cost} soles)`}
+                  style={frame.customColor && !active ? { borderColor: frame.customColor } : undefined}
                   className={`relative flex shrink-0 flex-col items-center justify-between overflow-hidden rounded-lg border transition-colors ${
                     isCompact ? 'h-9 w-10 min-h-[38px] min-w-[40px] p-0.5' : 'min-h-[44px] min-w-[44px] h-13 w-14 p-1'
                   } ${
@@ -772,6 +804,8 @@ export function GameBoard({
                       ? 'border-emerald-400 bg-emerald-950'
                       : !affordable || !ready
                       ? 'border-stone-800 bg-stone-900/60 opacity-50'
+                      : frame.borderClass
+                      ? `${frame.borderClass} bg-stone-800/90`
                       : 'border-stone-700 bg-stone-800/90 hover:border-stone-500'
                   }`}
                 >
@@ -944,6 +978,11 @@ export function GameBoard({
               · Bajas:{hud.plantsLostCount}/{hud.maxPlantsLost}
             </span>
           )}
+          {hud.maxPlantsOnBoard !== null && (
+            <span className="text-lime-300 font-mono-nums">
+              · Plantas:{hud.boardPlantCount}/{hud.maxPlantsOnBoard}
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-1.5">
           <span className="text-[9px] sm:text-[10px] text-stone-400">{t('waveProgress')}</span>
@@ -1035,8 +1074,16 @@ export function GameBoard({
           <div className="w-full max-w-sm max-h-[92dvh] overflow-y-auto rounded-2xl border border-stone-700 bg-stone-900 p-4 sm:p-6 text-center shadow-2xl">
             <h2 className="font-display text-xl sm:text-2xl font-bold text-white">{t('pauseTitle')}</h2>
             <p className="mt-1 text-xs sm:text-sm text-stone-400">
-              {level.worldName} · Nv. {level.levelNum}/10 ·{' '}
-              {level.timeOfDay === 'day' ? 'Día' : level.timeOfDay === 'twilight' ? 'Crepúsculo' : 'Noche'}
+              {workshopLevel ? workshopLevel.name : `${level.worldName} · Nv. ${level.levelNum}/10`} ·{' '}
+              {workshopLevel?.timeOfDay === 'sunset'
+                ? 'Atardecer'
+                : workshopLevel?.timeOfDay === 'storm'
+                ? 'Tormenta'
+                : workshopLevel?.timeOfDay === 'night' || level.timeOfDay === 'night'
+                ? 'Noche'
+                : level.timeOfDay === 'twilight'
+                ? 'Crepúsculo'
+                : 'Día'}
             </p>
             <div className="mt-3 sm:mt-4 flex flex-col gap-2">
               <button

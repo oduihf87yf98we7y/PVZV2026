@@ -6,6 +6,7 @@ import { Day7PlantChoiceModal } from './components/Day7PlantChoiceModal';
 import { GameBoard, VictoryOutcome } from './components/GameBoard';
 import { IntroSplash } from './components/IntroSplash';
 import { MobileQRModal } from './components/MobileQRModal';
+import { PlantUnlockModal } from './components/PlantUnlockModal';
 import { PWAInstallGuideModal } from './components/PWAInstallGuideModal';
 import { SaveBackupModal } from './components/SaveBackupModal';
 import { SeedSelect } from './components/SeedSelect';
@@ -38,7 +39,7 @@ import {
   unlockCreatorPlantFromDay7,
   unlockWorldWithKey,
 } from './game/storage';
-import { LevelConfig, PlantId, SaveData, ShopItemId } from './game/types';
+import { EnemyId, LevelConfig, PlantId, SaveData, ShopItemId } from './game/types';
 import {
   CustomWorkshopLevel,
   getWorkshopPlantsList,
@@ -85,6 +86,8 @@ export default function App() {
   const [showDay7PlantChoice, setShowDay7PlantChoice] = useState(false);
   const [showMobileQr, setShowMobileQr] = useState(false);
   const [showSaveBackup, setShowSaveBackup] = useState(false);
+  const [unlockedPlantShowcase, setUnlockedPlantShowcase] = useState<PlantId | null>(null);
+  const pendingVictoryPlantRef = useRef<PlantId | null>(null);
 
   const pwa = usePWAInstall();
   const isOnline = useOnlineStatus();
@@ -171,6 +174,7 @@ export default function App() {
   };
 
   const handleSelectLevel = (worldId: string, levelNum: number) => {
+    pendingVictoryPlantRef.current = null;
     setSelectedWorldId(worldId);
     setSelectedLevelNum(levelNum);
     setScreen('seed_select');
@@ -202,6 +206,9 @@ export default function App() {
     );
     saveRef.current = outcome.nextSave;
     setSave(outcome.nextSave);
+    if (outcome.awardedPlant) {
+      pendingVictoryPlantRef.current = outcome.awardedPlant;
+    }
     return {
       awardedKey: outcome.awardedKey,
       awardedSecondKey: levelNum >= 10 && outcome.keysAwardedCount > 0,
@@ -267,27 +274,53 @@ export default function App() {
   const workshopLevelConfig: LevelConfig | null = workshopTestLevel
     ? (() => {
         const wDef = WORLDS_BY_ID[workshopTestLevel.worldId] ?? WORLDS_DB[0];
+        const flattenedWaves = workshopTestLevel.waves.flatMap((w, wIdx) =>
+          w.spawns.map((sp, sIdx) => ({
+            time: Math.max(1, (wIdx + 1) * 6 + sIdx * Math.max(0.25, sp.intervalSec || 1)),
+            enemyId: sp.enemyId as EnemyId,
+            row: sp.row === 'random' ? undefined : sp.row,
+            isFlag: Boolean(w.isFlag && sIdx === 0),
+          })),
+        );
+        const uniqueEnemies = Array.from(new Set(flattenedWaves.map((w) => w.enemyId)));
+        const customTime =
+          workshopTestLevel.timeOfDay === 'night'
+            ? 'night'
+            : workshopTestLevel.timeOfDay === 'sunset'
+            ? 'twilight'
+            : workshopTestLevel.timeOfDay === 'storm'
+            ? 'night'
+            : workshopTestLevel.timeOfDay === 'day'
+            ? 'day'
+            : wDef.timeOfDay;
+        const customWeather =
+          workshopTestLevel.conditions.fogOrSandstorm === 'sandstorm' || workshopTestLevel.weatherParticle === 'sandstorm'
+            ? 'sandstorm'
+            : workshopTestLevel.weatherParticle === 'rain' || workshopTestLevel.timeOfDay === 'storm'
+            ? 'wind_gust'
+            : wDef.weatherEvent;
         return {
           worldId: wDef.id,
           worldName: wDef.name,
           levelNum: 1,
           levelTitle: workshopTestLevel.name,
-          timeOfDay: wDef.timeOfDay,
-          weatherEvent:
-            workshopTestLevel.conditions.fogOrSandstorm === 'sandstorm'
-              ? 'sandstorm'
-              : wDef.weatherEvent,
+          timeOfDay: customTime,
+          weatherEvent: customWeather,
           boardHazard: 'none',
           levelMode: workshopTestLevel.seedMode === 'conveyor' ? 'conveyor' : 'standard',
           startingSun: workshopTestLevel.startingSun,
           flagCount: Math.max(1, workshopTestLevel.waves.filter((w) => w.isFlag).length),
-          waves: [],
-          previewEnemies: [],
+          waves: flattenedWaves,
+          previewEnemies: uniqueEnemies,
           hasZomboss: false,
           isFinalGameBattle: false,
         };
       })()
     : null;
+  const fallbackSafeDeck: PlantId[] =
+    unlockedPlants.length > 0
+      ? unlockedPlants.slice(0, Math.min(9, Math.max(5, maxSlots)))
+      : ['sunflower', 'peashooter', 'wallnut', 'potatomine', 'bonkchoy'];
   const workshopTestDeck: PlantId[] = workshopTestLevel
     ? workshopTestLevel.seedMode === 'fixed_deck' && workshopTestLevel.fixedDeck.length > 0
       ? (workshopTestLevel.fixedDeck.slice(0, 9) as PlantId[])
@@ -296,7 +329,7 @@ export default function App() {
             ...getWorkshopPlantsList()
               .slice(0, 4)
               .map((p) => p.id as PlantId),
-            ...unlockedPlants,
+            ...fallbackSafeDeck,
           ]),
         ).slice(0, Math.min(9, Math.max(8, maxSlots)))
     : [];
@@ -305,151 +338,155 @@ export default function App() {
     <I18nProvider language={settings.language}>
       {showIntro && <IntroSplash onFinish={() => setShowIntro(false)} />}
 
-      <div key={screen} className="animate-screen-enter">
-        {screen === 'title' && (
-          <TitleScreen
-            unlockedWorldsCount={unlockedWorlds.length}
-            unlockedPlantsCount={unlockedPlants.length}
-            universalKeys={save.universalKeys}
-            coins={save.coins}
-            canClaimDaily={dailyStatus.canClaim}
-            finalTrophyEarned={Boolean(save.finalTrophyEarned)}
-            muted={save.muted}
-            quality={settings.quality}
-            isOnline={isOnline}
-            isStandalone={pwa.isStandalone}
-            canPromptInstall={pwa.canPromptInstall}
-            showPwaBanner={pwa.showBanner}
-            onInstallApp={pwa.triggerInstall}
-            onDismissPwaBanner={pwa.dismissBanner}
-            onOpenMobileQr={() => setShowMobileQr(true)}
-            onOpenSaveBackup={() => setShowSaveBackup(true)}
-            onToggleMute={handleToggleMute}
-            onPlayCampaign={() => setScreen('map')}
-            onOpenWorldMap={() => setScreen('map')}
-            onOpenShop={() => setScreen('shop')}
-            onOpenDailyStreak={() => setShowDailyStreak(true)}
-            onOpenAlmanac={() => setScreen('almanac')}
-            onOpenZombBox={() => setScreen('zombbox')}
-            onOpenWorkshop={() => setScreen('workshop')}
-            onStartTutorial={() => setScreen('tutorial')}
-            onOpenOptions={() => setShowSettings(true)}
-          />
-        )}
+      {screen === 'title' && (
+        <TitleScreen
+          unlockedWorldsCount={unlockedWorlds.length}
+          unlockedPlantsCount={unlockedPlants.length}
+          universalKeys={save.universalKeys}
+          coins={save.coins}
+          canClaimDaily={dailyStatus.canClaim}
+          finalTrophyEarned={Boolean(save.finalTrophyEarned)}
+          muted={save.muted}
+          quality={settings.quality}
+          isOnline={isOnline}
+          isStandalone={pwa.isStandalone}
+          canPromptInstall={pwa.canPromptInstall}
+          showPwaBanner={pwa.showBanner}
+          onInstallApp={pwa.triggerInstall}
+          onDismissPwaBanner={pwa.dismissBanner}
+          onOpenMobileQr={() => setShowMobileQr(true)}
+          onOpenSaveBackup={() => setShowSaveBackup(true)}
+          onToggleMute={handleToggleMute}
+          onPlayCampaign={() => setScreen('map')}
+          onOpenWorldMap={() => setScreen('map')}
+          onOpenShop={() => setScreen('shop')}
+          onOpenDailyStreak={() => setShowDailyStreak(true)}
+          onOpenAlmanac={() => setScreen('almanac')}
+          onOpenZombBox={() => setScreen('zombbox')}
+          onOpenWorkshop={() => setScreen('workshop')}
+          onStartTutorial={() => setScreen('tutorial')}
+          onOpenOptions={() => setShowSettings(true)}
+        />
+      )}
 
-        {screen === 'map' && (
-          <WorldMapCanvas
-            unlockedWorlds={unlockedWorlds}
-            completedWorlds={save.completedWorlds}
-            worldProgress={save.worldProgress}
-            universalKeys={save.universalKeys}
-            coins={save.coins}
-            keysClaimedByWorld={save.keysClaimedByWorld}
-            finalTrophyEarned={Boolean(save.finalTrophyEarned)}
-            quality={settings.quality}
-            onSelectLevel={handleSelectLevel}
-            onUnlockWorld={handleUnlockWorld}
-            onOpenShop={() => setScreen('shop')}
-            onBack={() => setScreen('title')}
-          />
-        )}
+      {screen === 'map' && (
+        <WorldMapCanvas
+          unlockedWorlds={unlockedWorlds}
+          completedWorlds={save.completedWorlds}
+          worldProgress={save.worldProgress}
+          universalKeys={save.universalKeys}
+          coins={save.coins}
+          keysClaimedByWorld={save.keysClaimedByWorld}
+          finalTrophyEarned={Boolean(save.finalTrophyEarned)}
+          quality={settings.quality}
+          onSelectLevel={handleSelectLevel}
+          onUnlockWorld={handleUnlockWorld}
+          onOpenShop={() => setScreen('shop')}
+          onBack={() => setScreen('title')}
+        />
+      )}
 
-        {screen === 'shop' && (
-          <CrazyDaveShopView
-            save={save}
-            onBuyItem={handleBuyShopItem}
-            onBack={() => setScreen('title')}
-          />
-        )}
+      {screen === 'shop' && (
+        <CrazyDaveShopView
+          save={save}
+          onBuyItem={handleBuyShopItem}
+          onBack={() => setScreen('title')}
+        />
+      )}
 
-        {screen === 'seed_select' && (
-          <SeedSelect
-            level={activeLevel}
-            unlockedPlants={unlockedPlants}
-            maxSlots={maxSlots}
-            savedDecks={save.savedDecks ?? [[], [], []]}
-            onSaveDeckSlot={(slotIdx, deck) => setSave((prev) => saveDeckSlot(prev, slotIdx, deck))}
-            onStartBattle={(deck, imTarget) => {
-              setBattleDeck(deck);
-              setBattleImitaterTargetId(imTarget);
-              setScreen('battle');
-            }}
-            onBack={() => setScreen('map')}
-          />
-        )}
+      {screen === 'seed_select' && (
+        <SeedSelect
+          level={activeLevel}
+          unlockedPlants={unlockedPlants}
+          maxSlots={maxSlots}
+          savedDecks={save.savedDecks ?? [[], [], []]}
+          onSaveDeckSlot={(slotIdx, deck) => setSave((prev) => saveDeckSlot(prev, slotIdx, deck))}
+          onStartBattle={(deck, imTarget) => {
+            setBattleDeck(deck.length > 0 ? deck : fallbackSafeDeck);
+            setBattleImitaterTargetId(imTarget);
+            setScreen('battle');
+          }}
+          onBack={() => setScreen('map')}
+        />
+      )}
 
-        {screen === 'battle' && (
-          <GameBoard
-            key={`battle-${activeLevel.worldId}-${activeLevel.levelNum}`}
-            level={activeLevel}
-            deck={battleDeck.length > 0 ? battleDeck : unlockedPlants.slice(0, 5)}
-            imitaterTargetId={battleImitaterTargetId}
-            coins={save.coins}
-            goldenShovel={goldenShovel}
-            starterSunBonus={starterSunBonus}
-            muted={save.muted}
-            settings={settings}
-            onOpenSettings={() => setShowSettings(true)}
-            onToggleMute={handleToggleMute}
-            onEarnCoins={handleEarnCoins}
-            onVictory={handleBattleVictory}
-            onExitToMap={() => setScreen('map')}
-          />
-        )}
+      {screen === 'battle' && (
+        <GameBoard
+          key={`battle-${activeLevel.worldId}-${activeLevel.levelNum}`}
+          level={activeLevel}
+          deck={battleDeck.length > 0 ? battleDeck : fallbackSafeDeck}
+          imitaterTargetId={battleImitaterTargetId}
+          coins={save.coins}
+          goldenShovel={goldenShovel}
+          starterSunBonus={starterSunBonus}
+          muted={save.muted}
+          settings={settings}
+          onOpenSettings={() => setShowSettings(true)}
+          onToggleMute={handleToggleMute}
+          onEarnCoins={handleEarnCoins}
+          onVictory={handleBattleVictory}
+          onExitToMap={() => {
+            setScreen('map');
+            if (pendingVictoryPlantRef.current) {
+              setUnlockedPlantShowcase(pendingVictoryPlantRef.current);
+              pendingVictoryPlantRef.current = null;
+            }
+          }}
+        />
+      )}
 
-        {screen === 'tutorial' && (
-          <TutorialBoard
-            settings={settings}
-            alreadyRewarded={Boolean(save.tutorialRewardClaimed)}
-            onComplete={handleCompleteTutorial}
-            onSkip={handleSkipTutorial}
-          />
-        )}
+      {screen === 'tutorial' && (
+        <TutorialBoard
+          settings={settings}
+          alreadyRewarded={Boolean(save.tutorialRewardClaimed)}
+          onComplete={handleCompleteTutorial}
+          onSkip={handleSkipTutorial}
+        />
+      )}
 
-        {screen === 'almanac' && (
-          <Almanac
-            unlockedPlants={unlockedPlants}
-            onBack={() => setScreen('title')}
-          />
-        )}
+      {screen === 'almanac' && (
+        <Almanac
+          unlockedPlants={unlockedPlants}
+          onBack={() => setScreen('title')}
+        />
+      )}
 
-        {screen === 'zombbox' && <ZombBox settings={settings} onBack={() => setScreen('title')} />}
+      {screen === 'zombbox' && <ZombBox settings={settings} onBack={() => setScreen('title')} />}
 
-        {screen === 'workshop' && (
-          <WorkshopHub
-            initialEditLevel={workshopEditingLevel}
-            onBack={() => {
-              setWorkshopEditingLevel(null);
-              setScreen('title');
-            }}
-            onTestLevel={(lvl) => {
-              setWorkshopEditingLevel(lvl);
-              setWorkshopTestLevel(lvl);
-              setScreen('workshop_test');
-            }}
-          />
-        )}
+      {screen === 'workshop' && (
+        <WorkshopHub
+          initialEditLevel={workshopEditingLevel}
+          onBack={() => {
+            setWorkshopEditingLevel(null);
+            setScreen('title');
+          }}
+          onTestLevel={(lvl) => {
+            setWorkshopEditingLevel(lvl);
+            setWorkshopTestLevel(lvl);
+            setScreen('workshop_test');
+          }}
+        />
+      )}
 
-        {screen === 'workshop_test' && workshopTestLevel && workshopLevelConfig && (
-          <GameBoard
-            key={`ws-${workshopTestLevel.id}-${workshopTestLevel.updatedAt}`}
-            level={workshopLevelConfig}
-            deck={workshopTestDeck}
-            coins={save.coins}
-            goldenShovel={goldenShovel}
-            starterSunBonus={0}
-            muted={save.muted}
-            settings={settings}
-            workshopLevel={workshopTestLevel}
-            onBackToWorkshop={() => setScreen('workshop')}
-            onOpenSettings={() => setShowSettings(true)}
-            onToggleMute={handleToggleMute}
-            onEarnCoins={handleEarnCoins}
-            onVictory={handleBattleVictory}
-            onExitToMap={() => setScreen('workshop')}
-          />
-        )}
-      </div>
+      {screen === 'workshop_test' && workshopTestLevel && workshopLevelConfig && (
+        <GameBoard
+          key={`ws-${workshopTestLevel.id}-${workshopTestLevel.updatedAt}`}
+          level={workshopLevelConfig}
+          deck={workshopTestDeck.length > 0 ? workshopTestDeck : fallbackSafeDeck}
+          coins={save.coins}
+          goldenShovel={goldenShovel}
+          starterSunBonus={0}
+          muted={save.muted}
+          settings={settings}
+          workshopLevel={workshopTestLevel}
+          onBackToWorkshop={() => setScreen('workshop')}
+          onOpenSettings={() => setShowSettings(true)}
+          onToggleMute={handleToggleMute}
+          onEarnCoins={handleEarnCoins}
+          onVictory={handleBattleVictory}
+          onExitToMap={() => setScreen('workshop')}
+        />
+      )}
 
       {showDailyStreak && (
         <DailyStreakModal
@@ -466,7 +503,15 @@ export default function App() {
             soundEngine.playPlantFood();
             setSave((prev) => unlockCreatorPlantFromDay7(prev, plantId));
             setShowDay7PlantChoice(false);
+            setUnlockedPlantShowcase(plantId);
           }}
+        />
+      )}
+
+      {unlockedPlantShowcase && (
+        <PlantUnlockModal
+          plantId={unlockedPlantShowcase}
+          onContinue={() => setUnlockedPlantShowcase(null)}
         />
       )}
 

@@ -58,12 +58,14 @@ interface TitleScreenProps {
 }
 
 const PORTAL_SPARKS = [
-  { angle: 12, radius: 52, size: 6, delay: '0s' },
-  { angle: 68, radius: 48, size: 5, delay: '0.4s' },
-  { angle: 125, radius: 54, size: 7, delay: '0.8s' },
-  { angle: 194, radius: 49, size: 5, delay: '0.2s' },
-  { angle: 256, radius: 53, size: 6, delay: '0.6s' },
-  { angle: 312, radius: 50, size: 5, delay: '1.0s' },
+  { angle: 0, dist: 122, size: 6, delay: '0s' },
+  { angle: 45, dist: 114, size: 5, delay: '0.3s' },
+  { angle: 90, dist: 128, size: 7, delay: '0.6s' },
+  { angle: 135, dist: 116, size: 5, delay: '0.9s' },
+  { angle: 180, dist: 124, size: 6, delay: '1.2s' },
+  { angle: 225, dist: 112, size: 5, delay: '1.5s' },
+  { angle: 270, dist: 126, size: 7, delay: '1.8s' },
+  { angle: 315, dist: 118, size: 5, delay: '2.1s' },
 ];
 
 export function TitleScreen({
@@ -98,37 +100,18 @@ export function TitleScreen({
   const { t } = useI18n();
   const device = useDeviceMode();
   const [portalAbsorbing, setPortalAbsorbing] = useState(false);
-  const portalTimerRef = useRef<number | null>(null);
-  const portalBusyRef = useRef(false);
-
-  useEffect(() => {
-    portalBusyRef.current = false;
-    setPortalAbsorbing(false);
-    return () => {
-      if (portalTimerRef.current !== null) {
-        window.clearTimeout(portalTimerRef.current);
-        portalTimerRef.current = null;
-      }
-      portalBusyRef.current = false;
-    };
-  }, []);
 
   const launchCampaignThroughPortal = () => {
-    if (portalBusyRef.current) return;
-    portalBusyRef.current = true;
     setPortalAbsorbing(true);
     try {
       soundEngine.playPlantFood();
     } catch {
       // Ignore autoplay lock
     }
-    portalTimerRef.current = window.setTimeout(() => {
-      portalTimerRef.current = null;
-      portalBusyRef.current = false;
-      setPortalAbsorbing(false);
-      onPlayCampaign();
-    }, 240);
+    onPlayCampaign();
   };
+  const launchRef = useRef(launchCampaignThroughPortal);
+  launchRef.current = launchCampaignThroughPortal;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -177,12 +160,12 @@ export function TitleScreen({
         const tag = (e.target as HTMLElement)?.tagName;
         if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'TEXTAREA') return;
         e.preventDefault();
-        launchCampaignThroughPortal();
+        launchRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [portalAbsorbing]);
+  }, []);
 
   const LogoMark = ({ compact = false }: { compact?: boolean }) => (
     <svg
@@ -238,24 +221,26 @@ export function TitleScreen({
   );
 
   const CampaignPortal = ({ compact = false }: { compact?: boolean }) => {
-    const outerSize = compact ? 'h-36 w-36 sm:h-44 sm:w-44' : 'h-56 w-56 lg:h-68 lg:w-68';
+    const outerSize = compact ? 'h-36 w-36 sm:h-44 sm:w-44' : 'h-60 w-60 lg:h-72 lg:w-72';
     return (
       <div className="relative flex flex-col items-center justify-center">
-        {/* Bright Festive Title Above Portal */}
-        <div className="mb-1 sm:mb-2 text-center pointer-events-none select-none">
-          <div
-            className={`font-display font-extrabold tracking-wide text-transparent bg-clip-text bg-gradient-to-b from-white via-cyan-100 to-sky-300 drop-shadow-[0_3px_12px_rgba(34,211,238,0.85)] ${
-              compact ? 'text-base sm:text-xl' : 'text-2xl sm:text-3xl lg:text-4xl'
-            }`}
-          >
-            JUGAR CAMPAÑA
-          </div>
-          <div className="text-[10px] sm:text-xs font-bold text-cyan-200/95 font-mono-nums drop-shadow-[0_1px_6px_rgba(8,145,178,0.9)]">
-            {t('levelsCount')} · 38 Mundos
+        {/* Sharp High-Contrast Title Badge Above Portal */}
+        <div className="mb-1.5 sm:mb-2.5 text-center pointer-events-none select-none">
+          <div className="inline-flex flex-col items-center rounded-2xl border border-cyan-300/60 bg-slate-950/70 px-3.5 py-1.5 backdrop-blur-md shadow-[0_6px_24px_rgba(6,182,212,0.4)]">
+            <span
+              className={`font-display font-extrabold tracking-wide text-transparent bg-clip-text bg-gradient-to-b from-white via-cyan-100 to-cyan-400 drop-shadow-[0_2px_10px_rgba(34,211,238,0.8)] ${
+                compact ? 'text-base sm:text-xl' : 'text-2xl sm:text-3xl lg:text-[2.1rem]'
+              }`}
+            >
+              JUGAR CAMPAÑA
+            </span>
+            <span className="text-[10px] sm:text-xs font-bold text-cyan-200 font-mono-nums">
+              {t('levelsCount')} · 38 Mundos
+            </span>
           </div>
         </div>
 
-        {/* Giant Animated Circular Cyan Energy Portal */}
+        {/* Multi-Layered Glowing Energy Portal */}
         <button
           type="button"
           data-start="true"
@@ -266,61 +251,68 @@ export function TitleScreen({
             portalAbsorbing ? 'animate-portal-absorb z-50' : 'hover:scale-105'
           }`}
         >
-          {/* Outer Luminous Halo */}
+          {/* Outer Luminous Aura */}
           <span
             aria-hidden="true"
-            className="animate-portal-breathe pointer-events-none absolute -inset-4 rounded-full bg-cyan-400/25 blur-xl group-hover:bg-cyan-300/35"
+            className="animate-portal-breathe pointer-events-none absolute -inset-5 rounded-full bg-gradient-to-tr from-cyan-500/30 via-sky-400/25 to-emerald-400/30 blur-2xl group-hover:from-cyan-400/45 group-hover:to-emerald-300/40"
           />
 
-          {/* Orbiting Rotating Energy Ring 1 */}
+          {/* Layer 1: Outer Dashed Energy Ring */}
           <span
             aria-hidden="true"
-            className="animate-portal-spin pointer-events-none absolute inset-0 rounded-full border-[3px] border-dashed border-cyan-300/80 shadow-[0_0_26px_rgba(34,211,238,0.65)]"
+            className="animate-portal-spin pointer-events-none absolute inset-0 rounded-full border-[3px] border-dashed border-cyan-300/90 shadow-[0_0_28px_rgba(34,211,238,0.75)]"
           />
 
-          {/* Orbiting Counter-Rotating Energy Ring 2 */}
+          {/* Layer 2: Mid Glowing Segmented Ring */}
           <span
             aria-hidden="true"
-            className="animate-portal-spin-rev pointer-events-none absolute inset-3 rounded-full border-[4px] border-t-white border-r-cyan-300 border-b-sky-500/40 border-l-cyan-200/90 opacity-90"
+            className="animate-portal-spin-rev pointer-events-none absolute inset-2.5 rounded-full border-[4px] border-t-white border-r-emerald-300 border-b-sky-500/50 border-l-cyan-200/95 opacity-95 shadow-[inset_0_0_16px_rgba(103,232,249,0.7)]"
+          />
+
+          {/* Layer 3: Inner Pulse Rim */}
+          <span
+            aria-hidden="true"
+            className="animate-portal-breathe pointer-events-none absolute inset-4 rounded-full border-2 border-cyan-100/80 shadow-[0_0_20px_rgba(165,243,252,0.8)]"
           />
 
           {/* Swirling Inner Vortex Gradient */}
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute inset-5 rounded-full bg-[radial-gradient(circle_at_center,#ecfeff_0%,#67e8f9_28%,#06b6d4_58%,#0e7490_82%,#083344_100%)] shadow-[inset_0_0_32px_rgba(255,255,255,0.85),0_0_36px_rgba(56,189,248,0.85)]"
+            className="pointer-events-none absolute inset-5 rounded-full bg-[radial-gradient(circle_at_center,#ffffff_0%,#a5f3fc_24%,#22d3ee_52%,#0284c7_78%,#082f49_100%)] shadow-[inset_0_0_36px_rgba(255,255,255,0.9),0_0_42px_rgba(56,189,248,0.9)]"
           />
 
           {/* Inner Swirling Conic Rays */}
           <span
             aria-hidden="true"
-            className="animate-portal-spin pointer-events-none absolute inset-6 rounded-full opacity-55 mix-blend-screen"
+            className="animate-portal-spin pointer-events-none absolute inset-6 rounded-full opacity-70 mix-blend-screen"
             style={{
               background:
-                'conic-gradient(from 0deg, transparent 0deg, rgba(255,255,255,0.85) 38deg, transparent 90deg, rgba(165,243,252,0.8) 180deg, transparent 230deg, rgba(255,255,255,0.75) 300deg, transparent 360deg)',
+                'conic-gradient(from 0deg, transparent 0deg, rgba(255,255,255,0.9) 34deg, transparent 84deg, rgba(103,232,249,0.85) 160deg, transparent 220deg, rgba(52,211,153,0.75) 290deg, transparent 360deg)',
             }}
           />
 
-          {/* Orbiting Cyan Motes */}
+          {/* Inward-Absorbing Portal Particles */}
           {PORTAL_SPARKS.map((sp, idx) => (
             <span
               key={idx}
               aria-hidden="true"
-              className="animate-portal-breathe pointer-events-none absolute rounded-full bg-white shadow-[0_0_10px_#67e8f9]"
-              style={{
-                width: sp.size,
-                height: sp.size,
-                left: `${50 + sp.radius * Math.cos((sp.angle * Math.PI) / 180)}%`,
-                top: `${50 + sp.radius * Math.sin((sp.angle * Math.PI) / 180)}%`,
-                transform: 'translate(-50%, -50%)',
-                animationDelay: sp.delay,
-              }}
+              className="animate-portal-particle-in pointer-events-none absolute left-1/2 top-1/2 rounded-full bg-cyan-100 shadow-[0_0_12px_#67e8f9]"
+              style={
+                {
+                  width: compact ? sp.size * 0.75 : sp.size,
+                  height: compact ? sp.size * 0.75 : sp.size,
+                  '--ang': `${sp.angle}deg`,
+                  '--dist': `${compact ? Math.round(sp.dist * 0.68) : sp.dist}px`,
+                  animationDelay: sp.delay,
+                } as React.CSSProperties
+              }
             />
           ))}
 
-          {/* Portal Center Core Icon & CTA */}
-          <span className="relative z-10 flex flex-col items-center justify-center gap-1 rounded-full bg-cyan-950/35 px-4 py-3 backdrop-blur-[2px] border border-white/40 shadow-inner">
-            <Compass className={`${compact ? 'h-8 w-8' : 'h-10 w-10'} text-white drop-shadow-[0_2px_8px_rgba(6,182,212,0.95)]`} />
-            <span className={`${compact ? 'text-xs' : 'text-sm'} font-display font-bold tracking-wider text-white drop-shadow`}>
+          {/* Portal Center Core Icon & High-Contrast CTA */}
+          <span className="relative z-10 flex flex-col items-center justify-center gap-1 rounded-full bg-slate-950/50 px-5 py-3.5 backdrop-blur-sm border-2 border-white/60 shadow-[0_0_24px_rgba(255,255,255,0.45)] group-hover:bg-slate-950/35">
+            <Compass className={`${compact ? 'h-8 w-8' : 'h-11 w-11'} text-white drop-shadow-[0_2px_10px_rgba(34,211,238,1)]`} />
+            <span className={`${compact ? 'text-xs' : 'text-sm'} font-display font-extrabold tracking-widest text-white drop-shadow`}>
               ENTRAR
             </span>
           </span>
@@ -588,9 +580,9 @@ export function TitleScreen({
 
           {/* Column 3 (Right): Unobstructed Live Mini-Battle Lawn Window */}
           <div className="col-span-3 sm:col-span-4 flex flex-col items-end justify-end self-end pb-1 pointer-events-none">
-            <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-stone-950/60 px-2.5 py-1 text-[10px] sm:text-xs font-medium text-emerald-200 backdrop-blur-sm">
+            <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/45 bg-stone-950/70 px-2.5 py-1 text-[10px] sm:text-xs font-semibold text-emerald-200 backdrop-blur-sm shadow-lg">
               <Sparkles className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-emerald-300" />
-              <span>Jardín en vivo</span>
+              <span>Jardín en vivo · El Apio</span>
             </div>
           </div>
         </main>
