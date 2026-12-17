@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   CalendarCheck2,
@@ -9,15 +9,16 @@ import {
   FlaskConical,
   GraduationCap,
   KeyRound,
-  Play,
   QrCode,
   Settings,
   ShoppingBag,
   Smartphone,
+  Sparkles,
   Volume2,
   VolumeX,
   WifiOff,
 } from 'lucide-react';
+import { soundEngine } from '../game/audio';
 import { useI18n } from '../game/i18n';
 import { PLANT_ORDER } from '../game/plantsData';
 import { renderTitleBackdrop } from '../game/renderer';
@@ -54,6 +55,15 @@ interface TitleScreenProps {
   onOpenOptions: () => void;
 }
 
+const PORTAL_SPARKS = [
+  { angle: 12, radius: 52, size: 6, delay: '0s' },
+  { angle: 68, radius: 48, size: 5, delay: '0.4s' },
+  { angle: 125, radius: 54, size: 7, delay: '0.8s' },
+  { angle: 194, radius: 49, size: 5, delay: '0.2s' },
+  { angle: 256, radius: 53, size: 6, delay: '0.6s' },
+  { angle: 312, radius: 50, size: 5, delay: '1.0s' },
+];
+
 export function TitleScreen({
   unlockedWorldsCount,
   unlockedPlantsCount,
@@ -84,6 +94,20 @@ export function TitleScreen({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const { t } = useI18n();
   const device = useDeviceMode();
+  const [portalAbsorbing, setPortalAbsorbing] = useState(false);
+
+  const launchCampaignThroughPortal = () => {
+    if (portalAbsorbing) return;
+    setPortalAbsorbing(true);
+    try {
+      soundEngine.playPlantFood();
+    } catch {
+      // Ignore autoplay lock
+    }
+    window.setTimeout(() => {
+      onPlayCampaign();
+    }, 780);
+  };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -105,7 +129,7 @@ export function TitleScreen({
     const frame = (now: number) => {
       raf = requestAnimationFrame(frame);
       if (document.hidden) return;
-      if (lastDraw !== 0 && now - lastDraw < 42) return;
+      if (lastDraw !== 0 && now - lastDraw < 30) return;
       lastDraw = now;
       const dpr = getBackdropDpr();
       const ctx = canvas.getContext('2d');
@@ -132,17 +156,17 @@ export function TitleScreen({
         const tag = (e.target as HTMLElement)?.tagName;
         if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'TEXTAREA') return;
         e.preventDefault();
-        onPlayCampaign();
+        launchCampaignThroughPortal();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onPlayCampaign]);
+  }, [portalAbsorbing]);
 
   const LogoMark = ({ compact = false }: { compact?: boolean }) => (
     <svg
-      viewBox="0 0 460 120"
-      className={compact ? 'w-full max-w-[215px]' : 'w-full max-w-md'}
+      viewBox="0 0 460 118"
+      className={compact ? 'w-full max-w-[195px]' : 'w-full max-w-[360px]'}
       role="img"
       aria-label={`PVZ V2026 ${t('titleVersion')}`}
     >
@@ -192,427 +216,343 @@ export function TitleScreen({
     </svg>
   );
 
-  if (device.isMobileUI) {
+  const CampaignPortal = ({ compact = false }: { compact?: boolean }) => {
+    const outerSize = compact ? 'h-44 w-44 sm:h-48 sm:w-48' : 'h-60 w-60 lg:h-72 lg:w-72';
     return (
-      <div className="relative h-[100dvh] w-[100vw] overflow-y-auto overflow-x-hidden bg-stone-950">
-        <canvas
-          ref={canvasRef}
-          data-testid="title-canvas"
-          className="fixed inset-0 h-full w-full pointer-events-none"
-        />
-
-        <div
-          className="relative z-10 flex min-h-[100dvh] w-full flex-col justify-between gap-2.5"
-          style={{
-            paddingTop: 'max(0.5rem, env(safe-area-inset-top))',
-            paddingBottom: 'max(0.55rem, env(safe-area-inset-bottom))',
-            paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
-            paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
-          }}
-        >
-          {/* Compact Top Bar: Brand left + Status/Resources right */}
-          <header className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <LogoMark compact />
-              <div className="hidden sm:flex items-center gap-2 rounded-lg border border-stone-700/70 bg-stone-950/65 px-2.5 py-1 text-[11px] text-stone-200 font-mono-nums backdrop-blur-sm">
-                <span>{unlockedWorldsCount}/38 {t('worldsLabel')}</span>
-                <span aria-hidden="true">·</span>
-                <span>{unlockedPlantsCount}/{PLANT_ORDER.length} {t('plantsLabel')}</span>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-end gap-1.5">
-              {!isOnline && (
-                <div className="flex min-h-[38px] items-center gap-1 rounded-lg border border-sky-400/60 bg-sky-950/85 px-2 py-1 text-[11px] font-bold text-sky-200">
-                  <WifiOff className="h-3.5 w-3.5 text-sky-300" />
-                  <span className="hidden sm:inline">{t('offlineBadge')}</span>
-                </div>
-              )}
-              {!isStandalone && (
-                <button
-                  type="button"
-                  data-testid="header-install-app-btn"
-                  data-install-ready={canPromptInstall ? 'true' : 'false'}
-                  onClick={onInstallApp}
-                  className="flex min-h-[38px] items-center gap-1 rounded-lg border border-emerald-400/70 bg-emerald-900/85 hover:bg-emerald-800 px-2.5 py-1 text-[11px] font-bold text-emerald-100 transition cursor-pointer"
-                >
-                  <Download className="h-3.5 w-3.5 text-emerald-300" />
-                  <span>{t('installAppBtn')}</span>
-                </button>
-              )}
-              {finalTrophyEarned && (
-                <div className="flex min-h-[38px] items-center gap-1 rounded-lg border border-yellow-400/70 bg-yellow-950/85 px-2 py-1 text-[11px] font-bold text-yellow-300">
-                  <span>🏆 1.0</span>
-                </div>
-              )}
-              <div
-                data-testid="title-coins-counter"
-                className="flex min-h-[38px] items-center gap-1 rounded-lg border border-amber-400/50 bg-stone-900/85 px-2.5 py-1 text-xs font-bold text-amber-300 font-mono-nums backdrop-blur-sm"
-              >
-                <Coins className="h-3.5 w-3.5 text-amber-400" />
-                <span>{coins}</span>
-              </div>
-              <div className="flex min-h-[38px] items-center gap-1 rounded-lg border border-amber-500/40 bg-stone-900/85 px-2.5 py-1 text-xs font-bold text-amber-300 font-mono-nums backdrop-blur-sm">
-                <KeyRound className="h-3.5 w-3.5 text-amber-400" />
-                <span>{universalKeys}</span>
-              </div>
-              <button
-                type="button"
-                onClick={onToggleMute}
-                aria-label={muted ? t('active') : t('muted')}
-                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-stone-700 bg-stone-900/85 text-stone-200 backdrop-blur-sm transition-colors hover:bg-stone-800"
-              >
-                {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-              </button>
-            </div>
-          </header>
-
-          {/* Compact Main Hub: 2 Clean Columns in Landscape, Focused Primary + Icon Grid */}
-          <main className="my-auto grid w-full max-w-4xl mx-auto grid-cols-1 gap-3 sm:grid-cols-12 sm:items-center">
-            {/* Primary Focal Modes (Hero Left/Top) */}
-            <section className="sm:col-span-5 flex flex-col gap-2">
-              <div className="flex sm:hidden items-center justify-center gap-2 text-[11px] text-stone-200 font-mono-nums">
-                <span>{unlockedWorldsCount}/38 {t('worldsLabel')}</span>
-                <span aria-hidden="true">·</span>
-                <span>{unlockedPlantsCount}/{PLANT_ORDER.length} {t('plantsLabel')}</span>
-                <span aria-hidden="true">·</span>
-                <span>{SELECTABLE_ENEMY_ORDER.length} {t('enemiesLabel')}</span>
-              </div>
-
-              <button
-                type="button"
-                data-start="true"
-                onClick={onPlayCampaign}
-                className="flex min-h-[52px] items-center justify-between gap-2 rounded-xl border-2 border-emerald-300/75 bg-emerald-600/95 px-4 py-2.5 text-left text-base font-bold text-white shadow-xl backdrop-blur-sm transition active:scale-[0.98] hover:bg-emerald-500 whitespace-nowrap"
-              >
-                <span className="flex items-center gap-2.5 font-display">
-                  <Play className="h-5 w-5 fill-current shrink-0" />
-                  {t('playCampaign')}
-                </span>
-                <span className="text-xs font-mono-nums text-emerald-100">{t('levelsCount')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onOpenZombBox}
-                className="flex min-h-[48px] items-center justify-between gap-2 rounded-xl border-2 border-amber-400/75 bg-amber-500/95 px-4 py-2 text-left text-sm font-bold text-stone-950 shadow-lg backdrop-blur-sm transition active:scale-[0.98] hover:bg-amber-400 whitespace-nowrap"
-              >
-                <span className="flex items-center gap-2 font-display">
-                  <FlaskConical className="h-4 w-4 shrink-0" />
-                  {t('zombBoxTitle')}
-                </span>
-                <span className="text-[11px] font-bold text-stone-900 font-mono-nums">Sandbox ∞</span>
-              </button>
-
-              <PWAInstallBanner
-                visible={showPwaBanner}
-                compact
-                onInstall={onInstallApp}
-                onDismiss={onDismissPwaBanner}
-              />
-            </section>
-
-            {/* Secondary Utilities Grid (Clean Thumb Reach) */}
-            <nav
-              aria-label="Opciones secundarias"
-              className="sm:col-span-7 grid grid-cols-3 gap-2 rounded-2xl border border-stone-700/60 bg-stone-950/55 p-2.5 backdrop-blur-md"
-            >
-              <button
-                type="button"
-                onClick={onOpenWorldMap}
-                className="flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl border border-stone-700/80 bg-stone-900/90 px-2 py-1.5 text-[11px] font-semibold text-stone-100 hover:bg-stone-800 active:scale-[0.97] transition"
-              >
-                <Compass className="h-4 w-4 text-emerald-400" />
-                <span className="truncate max-w-full">{t('worldMap')}</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="open-shop-btn"
-                onClick={onOpenShop}
-                className="flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl border border-amber-500/60 bg-amber-950/80 px-2 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-900/80 active:scale-[0.97] transition"
-              >
-                <ShoppingBag className="h-4 w-4 text-amber-300" />
-                <span className="truncate max-w-full">{t('shopShort')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onOpenAlmanac}
-                className="flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl border border-stone-700/80 bg-stone-900/90 px-2 py-1.5 text-[11px] font-semibold text-stone-100 hover:bg-stone-800 active:scale-[0.97] transition"
-              >
-                <BookOpen className="h-4 w-4 text-amber-400" />
-                <span className="truncate max-w-full">{t('almanac')}</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="open-daily-btn"
-                onClick={onOpenDailyStreak}
-                className="relative flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl border border-emerald-500/50 bg-emerald-950/80 px-2 py-1.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-900/80 active:scale-[0.97] transition"
-              >
-                <CalendarCheck2 className="h-4 w-4 text-emerald-300" />
-                <span className="truncate max-w-full">{t('dailyStreak')}</span>
-                {canClaimDaily && (
-                  <span
-                    aria-label={t('dailyStreak')}
-                    className="absolute top-1.5 right-1.5 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-stone-950"
-                  />
-                )}
-              </button>
-
-              <button
-                type="button"
-                data-testid="open-settings-btn"
-                onClick={onOpenOptions}
-                className="flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl border border-stone-700/80 bg-stone-900/90 px-2 py-1.5 text-[11px] font-semibold text-stone-100 hover:bg-stone-800 active:scale-[0.97] transition"
-              >
-                <Settings className="h-4 w-4 text-stone-300" />
-                <span className="truncate max-w-full">{t('settings')}</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="open-save-backup-btn"
-                onClick={onOpenSaveBackup}
-                className="flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl border border-sky-400/50 bg-stone-900/90 px-2 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-950/70 active:scale-[0.97] transition"
-              >
-                <FileJson className="h-4 w-4 text-sky-400" />
-                <span className="truncate max-w-full">Respaldo</span>
-              </button>
-
-              <div className="col-span-3 grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  data-testid="open-tutorial-btn"
-                  onClick={onStartTutorial}
-                  className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-amber-400/50 bg-stone-900/90 px-2.5 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-950/60 active:scale-[0.98] transition cursor-pointer"
-                >
-                  <GraduationCap className="h-3.5 w-3.5 text-amber-300 shrink-0" />
-                  <span className="truncate">Tutorial (3 Nv.)</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="open-mobile-qr-btn"
-                  onClick={onOpenMobileQr}
-                  className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-emerald-400/45 bg-stone-900/85 px-2.5 py-1.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-950/70 active:scale-[0.98] transition cursor-pointer"
-                >
-                  <Smartphone className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                  <QrCode className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
-                  <span className="truncate">Celular (QR)</span>
-                </button>
-              </div>
-            </nav>
-          </main>
-
-          <div className="h-0.5" aria-hidden="true" />
+      <div className="relative flex flex-col items-center justify-center">
+        {/* Bright Festive Title Above Portal */}
+        <div className="mb-1.5 sm:mb-2.5 text-center pointer-events-none select-none">
+          <div
+            className={`font-display font-extrabold tracking-wide text-transparent bg-clip-text bg-gradient-to-b from-white via-cyan-100 to-sky-300 drop-shadow-[0_3px_12px_rgba(34,211,238,0.85)] ${
+              compact ? 'text-xl sm:text-2xl' : 'text-2xl sm:text-3xl lg:text-4xl'
+            }`}
+          >
+            JUGAR CAMPAÑA
+          </div>
+          <div className="text-[11px] sm:text-xs font-bold text-cyan-200/95 font-mono-nums drop-shadow-[0_1px_6px_rgba(8,145,178,0.9)]">
+            {t('levelsCount')} · 38 Mundos
+          </div>
         </div>
+
+        {/* Giant Animated Circular Cyan Energy Portal */}
+        <button
+          type="button"
+          data-start="true"
+          data-testid="campaign-portal-btn"
+          onClick={launchCampaignThroughPortal}
+          aria-label="Jugar Campaña"
+          className={`group relative flex ${outerSize} items-center justify-center rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-cyan-300 ${
+            portalAbsorbing ? 'animate-portal-absorb z-50' : 'hover:scale-105'
+          }`}
+        >
+          {/* Outer Luminous Halo */}
+          <span
+            aria-hidden="true"
+            className="animate-portal-breathe pointer-events-none absolute -inset-4 rounded-full bg-cyan-400/25 blur-xl group-hover:bg-cyan-300/35"
+          />
+
+          {/* Orbiting Rotating Energy Ring 1 */}
+          <span
+            aria-hidden="true"
+            className="animate-portal-spin pointer-events-none absolute inset-0 rounded-full border-[3px] border-dashed border-cyan-300/80 shadow-[0_0_26px_rgba(34,211,238,0.65)]"
+          />
+
+          {/* Orbiting Counter-Rotating Energy Ring 2 */}
+          <span
+            aria-hidden="true"
+            className="animate-portal-spin-rev pointer-events-none absolute inset-3 rounded-full border-[4px] border-t-white border-r-cyan-300 border-b-sky-500/40 border-l-cyan-200/90 opacity-90"
+          />
+
+          {/* Swirling Inner Vortex Gradient */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-5 rounded-full bg-[radial-gradient(circle_at_center,#ecfeff_0%,#67e8f9_28%,#06b6d4_58%,#0e7490_82%,#083344_100%)] shadow-[inset_0_0_32px_rgba(255,255,255,0.85),0_0_36px_rgba(56,189,248,0.85)]"
+          />
+
+          {/* Inner Swirling Conic Rays */}
+          <span
+            aria-hidden="true"
+            className="animate-portal-spin pointer-events-none absolute inset-6 rounded-full opacity-55 mix-blend-screen"
+            style={{
+              background:
+                'conic-gradient(from 0deg, transparent 0deg, rgba(255,255,255,0.85) 38deg, transparent 90deg, rgba(165,243,252,0.8) 180deg, transparent 230deg, rgba(255,255,255,0.75) 300deg, transparent 360deg)',
+            }}
+          />
+
+          {/* Orbiting Cyan Motes */}
+          {PORTAL_SPARKS.map((sp, idx) => (
+            <span
+              key={idx}
+              aria-hidden="true"
+              className="animate-portal-breathe pointer-events-none absolute rounded-full bg-white shadow-[0_0_10px_#67e8f9]"
+              style={{
+                width: sp.size,
+                height: sp.size,
+                left: `${50 + sp.radius * Math.cos((sp.angle * Math.PI) / 180)}%`,
+                top: `${50 + sp.radius * Math.sin((sp.angle * Math.PI) / 180)}%`,
+                transform: 'translate(-50%, -50%)',
+                animationDelay: sp.delay,
+              }}
+            />
+          ))}
+
+          {/* Portal Center Core Icon & CTA */}
+          <span className="relative z-10 flex flex-col items-center justify-center gap-1 rounded-full bg-cyan-950/35 px-4 py-3 backdrop-blur-[2px] border border-white/40 shadow-inner">
+            <Compass className={`${compact ? 'h-8 w-8' : 'h-10 w-10'} text-white drop-shadow-[0_2px_8px_rgba(6,182,212,0.95)]`} />
+            <span className={`${compact ? 'text-xs' : 'text-sm'} font-display font-bold tracking-wider text-white drop-shadow`}>
+              ENTRAR
+            </span>
+          </span>
+        </button>
       </div>
     );
-  }
+  };
 
   return (
-    <div className="relative min-h-screen w-full overflow-x-hidden overflow-y-auto bg-stone-950">
+    <div className="relative h-[100dvh] w-[100vw] overflow-x-hidden overflow-y-auto bg-stone-950">
       <canvas
         ref={canvasRef}
         data-testid="title-canvas"
         className="fixed inset-0 h-full w-full pointer-events-none"
       />
 
-      <div className="relative z-20 flex flex-wrap items-center justify-end gap-2 px-4 pt-4 sm:fixed sm:top-5 sm:right-6 sm:px-0 sm:pt-0">
-        {!isOnline && (
-          <div className="flex items-center gap-1.5 rounded-lg border border-sky-400/60 bg-sky-950/90 px-3 py-2 text-xs font-bold text-sky-200">
-            <WifiOff className="h-3.5 w-3.5 text-sky-300" />
-            <span>{t('offlineBadge')}</span>
-          </div>
-        )}
-        {!isStandalone && (
-          <button
-            type="button"
-            data-testid="header-install-app-btn"
-            data-install-ready={canPromptInstall ? 'true' : 'false'}
-            onClick={onInstallApp}
-            className="flex min-h-[44px] items-center gap-1.5 rounded-lg border border-emerald-400/70 bg-emerald-900/85 hover:bg-emerald-800 px-3 py-2 text-xs font-bold text-emerald-100 transition cursor-pointer"
-          >
-            <Download className="h-3.5 w-3.5 text-emerald-300" />
-            <span>{t('installAppBtn')}</span>
-          </button>
-        )}
-        {finalTrophyEarned && (
-          <div className="flex items-center gap-1.5 rounded-lg border border-yellow-400/70 bg-yellow-950/85 px-3 py-2 text-xs font-bold text-yellow-300">
-            <span>{t('goldenTrophyBadge')}</span>
-          </div>
-        )}
+      {/* Portal Immersion / Absorption Radial Cyan Flash */}
+      {portalAbsorbing && (
         <div
-          data-testid="title-coins-counter"
-          className="flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-stone-900/90 px-3 py-2 text-xs font-bold text-amber-300 font-mono-nums"
-        >
-          <Coins className="h-4 w-4 text-amber-400" />
-          <span>{coins}</span>
-        </div>
-        <div className="flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-stone-900/90 px-3 py-2 text-xs font-bold text-amber-300 font-mono-nums">
-          <KeyRound className="h-4 w-4 text-amber-400" />
-          <span>
-            {t('universalKeysLabel')}: {universalKeys}
-          </span>
-        </div>
-        <button
-          type="button"
-          onClick={onToggleMute}
-          aria-label={muted ? t('active') : t('muted')}
-          className="flex h-10 w-10 items-center justify-center rounded-lg border border-stone-700 bg-stone-900/90 text-stone-200 transition-colors hover:bg-stone-800 focus-visible:outline-2 focus-visible:outline-emerald-400"
-        >
-          {muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
-        </button>
-      </div>
+          aria-hidden="true"
+          className="fixed inset-0 z-50 pointer-events-none bg-[radial-gradient(circle_at_center,rgba(236,254,255,0.95)_0%,rgba(34,211,238,0.85)_40%,rgba(8,51,68,0.95)_100%)] animate-pulse"
+        />
+      )}
 
-      <main className="relative z-10 flex min-h-[100dvh] max-w-2xl flex-col justify-between px-5 pb-8 pt-4 sm:px-12 sm:py-8 lg:px-16">
-        <div className="pt-1 sm:pt-2">
-          <LogoMark />
-
-          <p className="mt-3 max-w-md text-sm sm:text-base leading-relaxed text-stone-200">
-            {t('titleTagline')}
-          </p>
-
-          <div className="mt-2.5 flex flex-wrap items-center gap-3 text-sm text-stone-300 font-mono-nums">
-            <span>
-              {t('worldsLabel')}: {unlockedWorldsCount}/38
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {t('plantsLabel')}: {unlockedPlantsCount}/{PLANT_ORDER.length}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>{t('enemiesLabel')}: {SELECTABLE_ENEMY_ORDER.length}</span>
+      <div
+        className="relative z-10 flex min-h-[100dvh] w-full flex-col justify-between gap-2"
+        style={
+          device.isMobileUI
+            ? {
+                paddingTop: 'max(0.45rem, env(safe-area-inset-top))',
+                paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))',
+                paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
+                paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
+              }
+            : {
+                paddingTop: '1.1rem',
+                paddingBottom: '1.1rem',
+                paddingLeft: '2.25rem',
+                paddingRight: '2.25rem',
+              }
+        }
+      >
+        {/* Top Bar: Brand Left + Resources/Actions Right */}
+        <header className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-3">
+            <LogoMark compact={device.isMobileUI} />
+            {!device.isMobileUI && (
+              <div className="hidden md:flex items-center gap-2.5 rounded-xl border border-stone-700/70 bg-stone-950/65 px-3 py-1.5 text-xs text-stone-200 font-mono-nums backdrop-blur-sm">
+                <span>
+                  {t('worldsLabel')}: {unlockedWorldsCount}/38
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {t('plantsLabel')}: {unlockedPlantsCount}/{PLANT_ORDER.length}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {t('enemiesLabel')}: {SELECTABLE_ENEMY_ORDER.length}
+                </span>
+              </div>
+            )}
           </div>
-        </div>
 
-        <div className="my-5">
-          <PWAInstallBanner
-            visible={showPwaBanner}
-            onInstall={onInstallApp}
-            onDismiss={onDismissPwaBanner}
-          />
-
-          <nav aria-label="Menú principal" className="flex w-full max-w-md flex-col gap-2.5">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+            {!isOnline && (
+              <div className="flex min-h-[38px] items-center gap-1 rounded-lg border border-sky-400/60 bg-sky-950/85 px-2.5 py-1 text-[11px] font-bold text-sky-200">
+                <WifiOff className="h-3.5 w-3.5 text-sky-300" />
+                <span className="hidden sm:inline">{t('offlineBadge')}</span>
+              </div>
+            )}
+            {!isStandalone && (
+              <button
+                type="button"
+                data-testid="header-install-app-btn"
+                data-install-ready={canPromptInstall ? 'true' : 'false'}
+                onClick={onInstallApp}
+                className="flex min-h-[38px] items-center gap-1 rounded-lg border border-emerald-400/70 bg-emerald-900/85 hover:bg-emerald-800 px-2.5 py-1 text-[11px] font-bold text-emerald-100 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5 text-emerald-300" />
+                <span>{t('installAppBtn')}</span>
+              </button>
+            )}
+            {finalTrophyEarned && (
+              <div className="flex min-h-[38px] items-center gap-1 rounded-lg border border-yellow-400/70 bg-yellow-950/85 px-2.5 py-1 text-[11px] font-bold text-yellow-300">
+                <span>{t('goldenTrophyBadge')}</span>
+              </div>
+            )}
+            <div
+              data-testid="title-coins-counter"
+              className="flex min-h-[38px] items-center gap-1 rounded-lg border border-amber-400/50 bg-stone-900/85 px-2.5 py-1 text-xs font-bold text-amber-300 font-mono-nums backdrop-blur-sm"
+            >
+              <Coins className="h-3.5 w-3.5 text-amber-400" />
+              <span>{coins}</span>
+            </div>
+            <div className="flex min-h-[38px] items-center gap-1 rounded-lg border border-amber-500/40 bg-stone-900/85 px-2.5 py-1 text-xs font-bold text-amber-300 font-mono-nums backdrop-blur-sm">
+              <KeyRound className="h-3.5 w-3.5 text-amber-400" />
+              <span>{universalKeys}</span>
+            </div>
             <button
               type="button"
-              data-start="true"
-              onClick={onPlayCampaign}
-              className="flex items-center justify-between gap-3 rounded-xl border-2 border-emerald-300/60 bg-emerald-600 px-6 py-3.5 text-left text-lg font-semibold text-white shadow-lg transition-transform duration-150 hover:-translate-y-0.5 hover:bg-emerald-500 active:translate-y-0 focus-visible:outline-2 focus-visible:outline-emerald-300 whitespace-nowrap"
+              onClick={onToggleMute}
+              aria-label={muted ? t('active') : t('muted')}
+              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-stone-700 bg-stone-900/85 text-stone-200 backdrop-blur-sm hover:bg-stone-800 cursor-pointer"
             >
-              <span className="flex items-center gap-3 font-display">
-                <Play className="h-5 w-5 fill-current" />
-                {t('playCampaign')}
-              </span>
-              <span className="text-sm font-mono-nums text-emerald-100">{t('levelsCount')}</span>
+              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
             </button>
+          </div>
+        </header>
 
+        {/* Balanced Hub: Neat Left Utility Column + Central Giant Cyan Portal */}
+        <main className="my-auto grid w-full max-w-6xl mx-auto grid-cols-1 items-center gap-4 sm:grid-cols-12">
+          {/* Left Balanced Utility Column */}
+          <nav
+            aria-label="Menú principal"
+            className="order-2 sm:order-1 sm:col-span-5 lg:col-span-4 flex flex-col gap-2 rounded-2xl border border-stone-700/60 bg-stone-950/65 p-2.5 sm:p-3.5 backdrop-blur-md shadow-2xl"
+          >
             <button
               type="button"
               onClick={onOpenZombBox}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-amber-400/70 bg-amber-600 px-5 py-3 text-left text-base font-semibold text-stone-950 shadow-md transition-transform duration-150 hover:-translate-y-0.5 hover:bg-amber-500 focus-visible:outline-2 focus-visible:outline-amber-300"
+              className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl border-2 border-amber-400/75 bg-amber-500 px-3.5 py-2 text-left text-sm font-bold text-stone-950 shadow-md hover:bg-amber-400 cursor-pointer"
             >
-              <span className="flex items-center gap-2.5 font-display whitespace-nowrap">
-                <FlaskConical className="h-5 w-5 shrink-0" />
+              <span className="flex items-center gap-2 font-display whitespace-nowrap">
+                <FlaskConical className="h-4 w-4 shrink-0" />
                 {t('zombBoxTitle')}
               </span>
-              <span className="min-w-0 truncate text-[11px] sm:text-xs font-semibold text-stone-900">{t('zombBoxSub')}</span>
+              <span className="text-[11px] font-bold text-stone-900 font-mono-nums">Sandbox ∞</span>
             </button>
 
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 data-testid="open-shop-btn"
                 onClick={onOpenShop}
-                className="flex items-center justify-center gap-2 rounded-xl border border-amber-500/60 bg-amber-950/80 px-4 py-3 text-sm font-bold text-amber-200 transition-colors hover:bg-amber-900/80 focus-visible:outline-2 focus-visible:outline-amber-300 whitespace-nowrap"
+                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-amber-500/60 bg-amber-950/80 px-2.5 py-2 text-xs font-bold text-amber-200 hover:bg-amber-900/80 cursor-pointer"
               >
-                <ShoppingBag className="h-4 w-4 text-amber-300" />
-                {t('crazyDaveShop')}
+                <ShoppingBag className="h-4 w-4 text-amber-300 shrink-0" />
+                <span className="truncate">{device.isMobileUI ? t('shopShort') : t('crazyDaveShop')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenAlmanac}
+                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-emerald-500/50 bg-stone-900/90 px-2.5 py-2 text-xs font-bold text-stone-100 hover:bg-stone-800 cursor-pointer"
+              >
+                <BookOpen className="h-4 w-4 text-amber-400 shrink-0" />
+                <span className="truncate">{t('almanac')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenWorldMap}
+                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900/90 px-2.5 py-2 text-xs font-semibold text-stone-100 hover:bg-stone-800 cursor-pointer"
+              >
+                <Compass className="h-4 w-4 text-emerald-400 shrink-0" />
+                <span className="truncate">{t('worldMap')}</span>
               </button>
 
               <button
                 type="button"
                 data-testid="open-daily-btn"
                 onClick={onOpenDailyStreak}
-                className="relative flex items-center justify-center gap-2 rounded-xl border border-emerald-500/50 bg-emerald-950/80 px-4 py-3 text-sm font-bold text-emerald-200 transition-colors hover:bg-emerald-900/80 focus-visible:outline-2 focus-visible:outline-emerald-300 whitespace-nowrap"
+                className="relative flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-emerald-500/50 bg-emerald-950/80 px-2.5 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-900/80 cursor-pointer"
               >
-                <CalendarCheck2 className="h-4 w-4 text-emerald-300" />
-                {t('dailyStreak')}
+                <CalendarCheck2 className="h-4 w-4 text-emerald-300 shrink-0" />
+                <span className="truncate">{t('dailyStreak')}</span>
                 {canClaimDaily && (
                   <span
                     aria-label={t('dailyStreak')}
-                    className="h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-stone-950"
+                    className="h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-stone-950 shrink-0"
                   />
                 )}
               </button>
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              <button
-                type="button"
-                onClick={onOpenWorldMap}
-                className="flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-stone-700 bg-stone-900/90 px-4 py-2.5 text-sm font-medium text-stone-100 transition-colors hover:bg-stone-800 focus-visible:outline-2 focus-visible:outline-emerald-400 whitespace-nowrap"
-              >
-                <Compass className="h-4 w-4 text-emerald-400" />
-                {t('worldMap')}
-              </button>
-              <button
-                type="button"
-                onClick={onOpenAlmanac}
-                className="flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-stone-700 bg-stone-900/90 px-4 py-2.5 text-sm font-medium text-stone-100 transition-colors hover:bg-stone-800 focus-visible:outline-2 focus-visible:outline-emerald-400 whitespace-nowrap"
-              >
-                <BookOpen className="h-4 w-4 text-amber-400" />
-                {t('almanac')}
-              </button>
-              <button
-                type="button"
-                data-testid="open-settings-btn"
-                onClick={onOpenOptions}
-                className="flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-stone-700 bg-stone-900/90 px-4 py-2.5 text-sm font-medium text-stone-100 transition-colors hover:bg-stone-800 focus-visible:outline-2 focus-visible:outline-emerald-400 whitespace-nowrap"
-              >
-                <Settings className="h-4 w-4 text-stone-300" />
-                {t('settings')}
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 data-testid="open-tutorial-btn"
                 onClick={onStartTutorial}
-                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-stone-900/90 px-3 py-2.5 text-xs font-bold text-amber-200 transition-colors hover:bg-amber-950/60 whitespace-nowrap cursor-pointer"
+                className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-amber-400/50 bg-stone-900/90 px-2.5 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-950/60 cursor-pointer"
               >
                 <GraduationCap className="h-4 w-4 text-amber-300 shrink-0" />
-                <span>Tutorial (3 Nv.)</span>
+                <span className="truncate">Tutorial (3 Nv.)</span>
               </button>
+
               <button
                 type="button"
-                data-testid="open-mobile-qr-btn"
-                onClick={onOpenMobileQr}
-                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-emerald-400/50 bg-stone-900/90 px-3 py-2.5 text-xs font-bold text-emerald-200 transition-colors hover:bg-emerald-950/70 whitespace-nowrap cursor-pointer"
+                data-testid="open-settings-btn"
+                onClick={onOpenOptions}
+                className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-stone-700 bg-stone-900/90 px-2.5 py-1.5 text-xs font-semibold text-stone-100 hover:bg-stone-800 cursor-pointer"
               >
-                <Smartphone className="h-4 w-4 text-emerald-400 shrink-0" />
-                <QrCode className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
-                <span>📱 Jugar en Celular</span>
+                <Settings className="h-4 w-4 text-stone-300 shrink-0" />
+                <span className="truncate">{t('settings')}</span>
               </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 data-testid="open-save-backup-btn"
                 onClick={onOpenSaveBackup}
-                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-sky-400/50 bg-stone-900/90 px-3 py-2.5 text-xs font-bold text-sky-200 transition-colors hover:bg-sky-950/70 whitespace-nowrap cursor-pointer"
+                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-sky-400/45 bg-stone-900/90 px-2.5 py-1.5 text-[11px] font-bold text-sky-200 hover:bg-sky-950/70 cursor-pointer"
               >
-                <FileJson className="h-4 w-4 text-sky-400 shrink-0" />
-                <span>💾 Respaldo</span>
+                <FileJson className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+                <span className="truncate">Respaldo</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="open-mobile-qr-btn"
+                onClick={onOpenMobileQr}
+                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-emerald-400/45 bg-stone-900/90 px-2.5 py-1.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-950/70 cursor-pointer"
+              >
+                <Smartphone className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                <QrCode className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
+                <span className="truncate">Celular (QR)</span>
               </button>
             </div>
-          </nav>
-        </div>
 
-        {!device.isTouchDevice && (
-          <p className="text-xs text-stone-400 sm:whitespace-nowrap">{t('shortcutsHint')}</p>
-        )}
-      </main>
+            <PWAInstallBanner
+              visible={showPwaBanner}
+              compact={device.isMobileUI}
+              onInstall={onInstallApp}
+              onDismiss={onDismissPwaBanner}
+            />
+          </nav>
+
+          {/* Center Dominant Focal Anchor: Animated Cyan Campaign Portal */}
+          <section className="order-1 sm:order-2 sm:col-span-7 lg:col-span-5 flex flex-col items-center justify-center py-1">
+            <CampaignPortal compact={device.isMobileUI} />
+          </section>
+
+          {/* Right Spacer on Wide Desktop so Lawn Battle shines clearly */}
+          <div className="hidden lg:flex lg:col-span-3 flex-col items-end justify-end self-end pb-2 pointer-events-none">
+            <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-stone-950/60 px-3 py-1.5 text-xs font-medium text-emerald-200 backdrop-blur-sm">
+              <Sparkles className="h-3.5 w-3.5 text-emerald-300" />
+              <span>Jardín en vivo</span>
+            </div>
+          </div>
+        </main>
+
+        {/* Bottom Subtle Footer */}
+        <footer className="flex items-center justify-between text-[11px] text-stone-300/80">
+          {!device.isTouchDevice ? (
+            <span>{t('shortcutsHint')}</span>
+          ) : (
+            <span className="font-mono-nums">
+              {unlockedWorldsCount}/38 {t('worldsLabel')} · {unlockedPlantsCount}/{PLANT_ORDER.length} {t('plantsLabel')}
+            </span>
+          )}
+          <span className="hidden sm:inline text-stone-400">Jalil&apos;s Entertainment</span>
+        </footer>
+      </div>
     </div>
   );
 }

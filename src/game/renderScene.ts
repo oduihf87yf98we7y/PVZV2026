@@ -925,17 +925,35 @@ export function renderBattleEffects(
   }
 }
 
+export interface CrazyDaveReactionState {
+  excited?: number;
+  talking?: number;
+}
+
 export function drawCrazyDavePortrait(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
   size: number,
   time: number,
+  reaction?: CrazyDaveReactionState,
 ): void {
   const s = size * 0.42;
-  const bob = Math.sin(time * 2.8) * s * 0.04;
+  const excited = Math.max(0, Math.min(1, reaction?.excited ?? 0));
+  const talking = Math.max(0, Math.min(1, reaction?.talking ?? 0));
+  const bob = Math.sin(time * 2.6) * s * 0.04 + excited * Math.sin(time * 12) * s * 0.03;
+  const sway = Math.sin(time * 1.4) * 0.025 + excited * Math.sin(time * 9) * 0.05;
+  const blinkPhase = time % 3.4;
+  const isBlinking = blinkPhase > 3.22 && blinkPhase < 3.36;
+
   ctx.save();
   ctx.translate(cx, cy + bob);
+  ctx.rotate(sway);
+
+  // Subtle shoulder breathing scale
+  const breathY = 1 + Math.sin(time * 2.6) * 0.025;
+  ctx.save();
+  ctx.scale(1, breathY);
 
   // Sculpted broad shoulders + crumpled collared polo & pocket + crooked tie
   ctx.beginPath();
@@ -976,6 +994,18 @@ export function drawCrazyDavePortrait(
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
+  ctx.restore();
+
+  // Animated waving hand when reacting / hovering / tapping
+  if (excited > 0.08) {
+    ctx.save();
+    ctx.translate(s * 0.64, s * 0.54 - excited * s * 0.24);
+    ctx.rotate(-0.2 + Math.sin(time * 13) * 0.28 * excited);
+    drawShadedCircle(ctx, 0, 0, s * 0.15, '#fed7aa', '#9a3412', 2);
+    // Raised thumb
+    drawShadedRoundRect(ctx, -s * 0.04, -s * 0.22, s * 0.09, s * 0.15, 4, '#fed7aa', '#9a3412', 1.8);
+    ctx.restore();
+  }
 
   // Ears & tousled brown hair tufts
   drawShadedCircle(ctx, -s * 0.46, -s * 0.04, s * 0.12, '#fdba74', '#9a3412', 2);
@@ -984,16 +1014,28 @@ export function drawCrazyDavePortrait(
   // Sculpted cheeks & cranium
   drawShadedCircle(ctx, 0, -s * 0.06, s * 0.45, '#fed7aa', '#9a3412', 2.4);
 
-  // Wild asymmetrical eyes + bushy brown eyebrows + bulbous nose
-  drawArticulatedEyes(ctx, -s * 0.16, s * 0.15, -s * 0.15, s * 0.098, false, true);
+  // Wild asymmetrical eyes (with natural blink) + animated bushy eyebrows
+  if (isBlinking) {
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(-s * 0.16, -s * 0.15, s * 0.09, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(s * 0.15, -s * 0.15, s * 0.09, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.stroke();
+  } else {
+    drawArticulatedEyes(ctx, -s * 0.16, s * 0.15, -s * 0.15, s * 0.098, false, true);
+  }
+  const browLift = excited * s * 0.055 + talking * Math.abs(Math.sin(time * 9)) * s * 0.025;
   ctx.strokeStyle = '#78350f';
   ctx.lineWidth = 3.2;
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(-s * 0.28, -s * 0.28);
-  ctx.quadraticCurveTo(-s * 0.16, -s * 0.36, -s * 0.04, -s * 0.26);
-  ctx.moveTo(s * 0.04, -s * 0.24);
-  ctx.quadraticCurveTo(s * 0.16, -s * 0.32, s * 0.27, -s * 0.25);
+  ctx.moveTo(-s * 0.28, -s * 0.28 - browLift);
+  ctx.quadraticCurveTo(-s * 0.16, -s * 0.36 - browLift, -s * 0.04, -s * 0.26 - browLift * 0.6);
+  ctx.moveTo(s * 0.04, -s * 0.24 - browLift * 0.6);
+  ctx.quadraticCurveTo(s * 0.16, -s * 0.32 - browLift, s * 0.27, -s * 0.25 - browLift);
   ctx.stroke();
   drawShadedCircle(ctx, 0, -s * 0.02, s * 0.11, '#fb923c', '#9a3412', 1.8);
 
@@ -1011,20 +1053,28 @@ export function drawCrazyDavePortrait(
   ctx.strokeStyle = '#451a03';
   ctx.stroke();
 
-  // Grinning teeth inside beard
+  // Expressive animated grin / talking jaw
+  const talkOpen = talking * (0.35 + 0.65 * Math.abs(Math.sin(time * 15)));
   ctx.fillStyle = '#fef9c3';
   ctx.strokeStyle = '#451a03';
   ctx.lineWidth = 1.8;
   ctx.beginPath();
-  ctx.arc(0, s * 0.14, s * 0.22, 0.08 * Math.PI, 0.92 * Math.PI);
+  ctx.arc(0, s * 0.14, s * (0.21 + talkOpen * 0.04), 0.08 * Math.PI, 0.92 * Math.PI);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
+  if (talkOpen > 0.25) {
+    ctx.fillStyle = '#7f1d1d';
+    ctx.beginPath();
+    ctx.ellipse(0, s * 0.24, s * 0.11, s * 0.055 * talkOpen, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
-  // 3D Cylindrical Cooking Saucepan Helmet with oval rim, steel rivets & handle
+  // 3D Cylindrical Cooking Saucepan Helmet with wobbling tilt
+  const panTilt = -0.18 + Math.sin(time * 2.1) * 0.032 + excited * Math.sin(time * 16) * 0.095;
   ctx.save();
-  ctx.translate(-s * 0.04, -s * 0.46);
-  ctx.rotate(-0.18);
+  ctx.translate(-s * 0.04, -s * 0.46 - excited * s * 0.04);
+  ctx.rotate(panTilt);
   drawShadedRoundRect(ctx, s * 0.44, -s * 0.2, s * 0.5, s * 0.11, 4, '#475569', '#0f172a', 2);
   ctx.beginPath();
   ctx.moveTo(-s * 0.46, 0);
@@ -1037,7 +1087,6 @@ export function drawCrazyDavePortrait(
   ctx.lineWidth = 2.4;
   ctx.strokeStyle = '#334155';
   ctx.stroke();
-  // Rolled pan rim & underside ellipse
   ctx.beginPath();
   ctx.ellipse(0, 0, s * 0.49, s * 0.09, 0, 0, Math.PI * 2);
   ctx.fillStyle = '#475569';
@@ -1068,7 +1117,8 @@ export function renderTitleBackdrop(
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, width, height);
 
-  const groundY = height * 0.62;
+  const isCompact = width < 760 || height < 520;
+  const groundY = height * (isCompact ? 0.67 : 0.62);
 
   // Distant Moon with Craters, Subtle Halo Rings & Twinkling Stars
   for (let i = 0; i < 56; i++) {
@@ -1079,38 +1129,37 @@ export function renderTitleBackdrop(
     ctx.fillStyle = `rgba(248,250,252,${0.35 + 0.45 * Math.sin(time * 2 + i)})`;
     ctx.fillRect(sx, sy, i % 4 === 0 ? 2.6 : 1.6, i % 4 === 0 ? 2.6 : 1.6);
   }
-  const mx = width * 0.86;
+  const mx = width * 0.88;
   const my = height * 0.14;
   ctx.fillStyle = 'rgba(254,249,195,0.08)';
   ctx.beginPath();
   ctx.arc(mx, my, 46, 0, Math.PI * 2);
   ctx.fill();
-  drawShadedCircle(ctx, mx, my, 28, '#fef9c3', '#fde68a', 0, false);
+  drawShadedCircle(ctx, mx, my, isCompact ? 20 : 28, '#fef9c3', '#fde68a', 0, false);
   ctx.fillStyle = 'rgba(202,138,4,0.22)';
   ctx.beginPath();
-  ctx.arc(mx - 8, my - 6, 6, 0, Math.PI * 2);
-  ctx.arc(mx + 10, my + 7, 4, 0, Math.PI * 2);
+  ctx.arc(mx - 6, my - 5, 5, 0, Math.PI * 2);
+  ctx.arc(mx + 8, my + 6, 3.5, 0, Math.PI * 2);
   ctx.fill();
 
-  // Layered Suburban House with Chimney, Porch Eaves & Warm Lit Windows
+  // Layered Suburban House silhouette behind lawn
   const hx0 = width * 0.42;
   ctx.fillStyle = '#0f172a';
-  ctx.fillRect(hx0 + 28, groundY - 128, 22, 40); // Chimney
+  ctx.fillRect(hx0 + 28, groundY - 120, 22, 40);
   ctx.beginPath();
   ctx.moveTo(hx0, groundY);
-  ctx.lineTo(hx0, groundY - 70);
-  ctx.lineTo(hx0 + width * 0.11, groundY - 124);
-  ctx.lineTo(hx0 + width * 0.22, groundY - 70);
+  ctx.lineTo(hx0, groundY - 68);
+  ctx.lineTo(hx0 + width * 0.11, groundY - 118);
+  ctx.lineTo(hx0 + width * 0.22, groundY - 68);
   ctx.lineTo(hx0 + width * 0.22, groundY);
   ctx.closePath();
   ctx.fill();
-  // Roof eaves & lit attic + living room windows
   ctx.fillStyle = '#1e293b';
-  ctx.fillRect(hx0 - 10, groundY - 72, width * 0.22 + 20, 8);
-  ctx.fillStyle = 'rgba(250,204,21,0.58)';
-  ctx.fillRect(hx0 + width * 0.045, groundY - 52, 26, 26);
-  ctx.fillRect(hx0 + width * 0.145, groundY - 52, 26, 26);
-  ctx.fillRect(hx0 + width * 0.098, groundY - 96, 18, 18);
+  ctx.fillRect(hx0 - 10, groundY - 70, width * 0.22 + 20, 8);
+  ctx.fillStyle = 'rgba(250,204,21,0.52)';
+  ctx.fillRect(hx0 + width * 0.045, groundY - 50, 24, 24);
+  ctx.fillRect(hx0 + width * 0.145, groundY - 50, 24, 24);
+  ctx.fillRect(hx0 + width * 0.098, groundY - 92, 16, 16);
 
   // Layered Tree Canopy Silhouettes + Hedge + White Picket Fence
   for (let tx = 0; tx <= width; tx += 140) {
@@ -1139,17 +1188,107 @@ export function renderTitleBackdrop(
   ctx.fillStyle = '#14532d';
   ctx.fillRect(0, groundY + 66, width, 34);
 
-  // Showcase Scene on the Right (keeping left third clear for menu UI)
-  const rx = width * 0.72;
-  if (width >= 640) {
-    drawPlantSprite(ctx, 'sunflower', rx - 180, groundY + 14, 1.35, { time });
-    drawPlantSprite(ctx, 'peashooter', rx - 80, groundY + 16, 1.35, { time });
-    drawPlantSprite(ctx, 'obsidian_fig', rx + 18, groundY + 20, 1.38, { time, charges: 4 });
-    drawPlantSprite(ctx, 'celerystalker', rx + 115, groundY + 26, 1.35, {
+  // LIVE MINI-GAMEPLAY BATTLE ON THE LAWN (works identically on PC & Mobile!)
+  const sc = Math.max(0.68, Math.min(1.25, width / 960));
+  const laneY = groundY + (height - groundY) * 0.44;
+  const sunX = width * (isCompact ? 0.50 : 0.55);
+  const pea1X = width * (isCompact ? 0.59 : 0.63);
+  const pea2X = width * (isCompact ? 0.68 : 0.71);
+  const zombieStart = width * 0.96;
+  const zombieEnd = width * (isCompact ? 0.74 : 0.77);
+
+  const cycleLen = 6.0;
+  const zProgress = (time % cycleLen) / cycleLen;
+  const z1X = zombieStart - (zombieStart - zombieEnd) * zProgress;
+  const z2X = zombieStart + 70 * sc - (zombieStart - zombieEnd) * ((time + 2.8) % cycleLen / cycleLen);
+
+  // Continuous Pea Firing Loop every 1.15s
+  const shootPeriod = 1.15;
+  const shotPhase1 = (time % shootPeriod) / shootPeriod;
+  const shotPhase2 = ((time + 0.55) % shootPeriod) / shootPeriod;
+  const p1Attack = shotPhase1 < 0.2 ? 1 - shotPhase1 / 0.2 : 0;
+  const p2Attack = shotPhase2 < 0.2 ? 1 - shotPhase2 / 0.2 : 0;
+
+  // Draw 3 active defending plants
+  drawPlantSprite(ctx, 'sunflower', sunX, laneY - 6 * sc, 1.05 * sc, { time });
+  drawPlantSprite(ctx, 'peashooter', pea1X, laneY + 4 * sc, 1.08 * sc, {
+    time,
+    attackAnim: p1Attack,
+  });
+  drawPlantSprite(ctx, 'brawny_pea', pea2X, laneY - 2 * sc, 1.08 * sc, {
+    time,
+    attackAnim: p2Attack,
+  });
+
+  // Draw floating mini-suns over Sunflower
+  const sunBob = (time % 2.8) / 2.8;
+  const orbX = sunX + Math.sin(time * 2.4) * 8 * sc;
+  const orbY = laneY - 38 * sc - sunBob * 26 * sc;
+  ctx.save();
+  ctx.globalAlpha = Math.sin(sunBob * Math.PI);
+  drawShadedCircle(ctx, orbX, orbY, 12 * sc, '#fde047', '#ca8a04', 1.6, false);
+  ctx.restore();
+
+  // Draw incoming zombies + pea impact flashes
+  const peas = [
+    { startX: pea1X + 20 * sc, targetX: z1X, phase: shotPhase1, y: laneY - 10 * sc },
+    { startX: pea2X + 22 * sc, targetX: Math.min(z1X, z2X), phase: shotPhase2, y: laneY - 16 * sc },
+  ];
+
+  let z1Hit = false;
+  let z2Hit = false;
+  for (const pea of peas) {
+    if (pea.targetX <= pea.startX) continue;
+    const hitWindow = 0.86;
+    if (pea.phase < hitWindow) {
+      const tNorm = pea.phase / hitWindow;
+      const px = pea.startX + (pea.targetX - pea.startX) * tNorm;
+      // Glowing green pea projectile
+      ctx.fillStyle = 'rgba(134,239,172,0.32)';
+      ctx.beginPath();
+      ctx.arc(px - 6 * sc, pea.y, 7 * sc, 0, Math.PI * 2);
+      ctx.fill();
+      drawShadedCircle(ctx, px, pea.y, 7.5 * sc, '#86efac', '#15803d', 1.8, false);
+    } else {
+      // Splash burst on zombie impact
+      const burst = (pea.phase - hitWindow) / (1 - hitWindow);
+      if (Math.abs(pea.targetX - z1X) < 12) z1Hit = true;
+      else z2Hit = true;
+      for (let b = 0; b < 5; b++) {
+        const ang = (b / 5) * Math.PI * 2 + time * 2;
+        const bx = pea.targetX + Math.cos(ang) * burst * 20 * sc;
+        const by = pea.y + Math.sin(ang) * burst * 20 * sc;
+        ctx.fillStyle = `rgba(134,239,172,${1 - burst})`;
+        ctx.beginPath();
+        ctx.arc(bx, by, 3.2 * sc, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Draw zombies sorted cleanly by X
+  const zombiesToDraw = [
+    { id: 'conehead' as const, x: z2X, y: laneY - 4 * sc, hit: z2Hit, hasArmor: true, phase: time * 4.5 + 1.2 },
+    { id: 'basic' as const, x: z1X, y: laneY + 8 * sc, hit: z1Hit, hasArmor: false, phase: time * 5.2 },
+  ].sort((a, b) => a.y - b.y);
+
+  for (const zd of zombiesToDraw) {
+    drawZombieSprite(ctx, zd.id, zd.x, zd.y, 1.06 * sc, {
       time,
-      hidden: false,
-      attackAnim: (Math.sin(time * 6) + 1) * 0.35,
+      walkPhase: zd.phase,
+      hasArmor: zd.hasArmor,
+      armorRatio: 0.85,
+      hitFlash: zd.hit,
     });
-    drawZombieSprite(ctx, 'conehead', rx + 235, groundY + 10, 1.32, { time, hasArmor: true });
+  }
+
+  // Ambient glowing firefly motes across the lawn
+  for (let i = 0; i < 8; i++) {
+    const fx = width * (0.45 + ((i * 0.083 + time * 0.025) % 0.52));
+    const fy = groundY - 12 + Math.sin(time * 1.9 + i * 1.7) * 32;
+    ctx.fillStyle = `rgba(167,243,208,${0.25 + 0.35 * Math.sin(time * 3 + i)})`;
+    ctx.beginPath();
+    ctx.arc(fx, fy, 2.2, 0, Math.PI * 2);
+    ctx.fill();
   }
 }

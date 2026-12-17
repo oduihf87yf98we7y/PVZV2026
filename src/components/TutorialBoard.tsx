@@ -727,6 +727,54 @@ export function TutorialBoard({
   const guide = getGuidance(sim, tut, selectedSlot, shovelActive, plantFoodActive);
   const setup = TUTORIAL_SETUPS[levelNum];
 
+  const activeSeedId = selectedSlot !== null ? sim.seedSlots[selectedSlot]?.plantId ?? null : null;
+  const activeCardKey: 'sunflower' | 'peashooter' | 'wallnut' | 'shovel' | 'cherry_bomb' = shovelActive
+    ? 'shovel'
+    : activeSeedId === 'sunflower' || activeSeedId === 'peashooter' || activeSeedId === 'wallnut' || activeSeedId === 'cherry_bomb'
+    ? activeSeedId
+    : levelNum === 1
+    ? !tut.l1PlantedSunflower
+      ? 'sunflower'
+      : 'peashooter'
+    : levelNum === 2
+    ? !tut.l2ShoveledMisplaced
+      ? 'shovel'
+      : !tut.l2PlantedWallnut
+      ? 'wallnut'
+      : 'peashooter'
+    : 'cherry_bomb';
+
+  const TUTORIAL_PLANT_CARDS: Record<
+    'sunflower' | 'peashooter' | 'wallnut' | 'shovel' | 'cherry_bomb',
+    { title: string; desc: string; plantId?: PlantId }
+  > = {
+    sunflower: {
+      title: 'Girasol',
+      desc: 'Genera soles cada pocos segundos para comprar más plantas.',
+      plantId: 'sunflower',
+    },
+    peashooter: {
+      title: 'Lanzaguisantes',
+      desc: 'Dispara guisantes en línea recta para atacar zombis.',
+      plantId: 'peashooter',
+    },
+    wallnut: {
+      title: 'Nuez',
+      desc: 'Tiene mucha vida; úsala para frenar zombis y proteger tus plantas.',
+      plantId: 'wallnut',
+    },
+    shovel: {
+      title: 'Pala',
+      desc: 'Sirve para quitar una planta mal colocada.',
+    },
+    cherry_bomb: {
+      title: 'Petacereza',
+      desc: 'Explota al instante eliminando grupos de zombis cercanos.',
+      plantId: 'cherry_bomb',
+    },
+  };
+  const infoCard = TUTORIAL_PLANT_CARDS[activeCardKey];
+
   return (
     <div className="fixed inset-0 h-[100dvh] w-[100vw] overflow-hidden bg-stone-950 text-stone-100 select-none">
       {/* Fullscreen 100vw x 100dvh Canvas Stage (zero black bars) */}
@@ -849,6 +897,40 @@ export function TutorialBoard({
           </button>
         </div>
       </div>
+
+      {/* Illustrated Lateral Plant / Tool Card (Non-blocking pointer-events-none) */}
+      <aside
+        key={activeCardKey}
+        data-testid="tutorial-plant-card"
+        className="pointer-events-none fixed z-20 animate-screen-enter"
+        style={
+          isCompact
+            ? {
+                top: 'calc(max(0.25rem, env(safe-area-inset-top)) + 48px)',
+                left: 'max(0.5rem, env(safe-area-inset-left))',
+                maxWidth: '230px',
+              }
+            : {
+                top: '4.5rem',
+                left: '0.75rem',
+                maxWidth: '270px',
+              }
+        }
+      >
+        <div className="flex items-center gap-2.5 rounded-2xl border-2 border-amber-300/65 bg-stone-950/88 px-3 py-2 shadow-xl backdrop-blur-md">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-emerald-400/45 bg-emerald-950/60">
+            {infoCard.plantId ? (
+              <PlantThumb plantId={infoCard.plantId} size={36} animated />
+            ) : (
+              <Shovel className="h-6 w-6 text-amber-300" />
+            )}
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-extrabold font-display text-amber-300">{infoCard.title}</div>
+            <p className="mt-0.5 text-[11px] leading-snug text-stone-100">{infoCard.desc}</p>
+          </div>
+        </div>
+      </aside>
 
       {/* Single-Line Non-Blocking Instruction Banner */}
       <div

@@ -365,9 +365,20 @@ export function PlantMiniArena({ plantId, compact = false }: PlantMiniArenaProps
     return () => cancelAnimationFrame(raf);
   }, [plantId, def, resetNonce]);
 
+  const sunRatio = Math.min(100, Math.max(10, Math.round((def.cost / 500) * 100)));
+  const rechargeRatio = Math.min(100, Math.max(12, Math.round((1 - Math.min(def.recharge, 35) / 40) * 100)));
+  const powerValue = def.damage > 0 ? def.damage : def.hp;
+  const powerMax = def.damage > 0 ? 400 : 4000;
+  const powerRatio = Math.min(100, Math.max(14, Math.round((powerValue / powerMax) * 100)));
+
   return (
-    <div className="space-y-2">
-      <div className="relative overflow-hidden rounded-xl border border-emerald-500/40 bg-stone-950">
+    <div className="space-y-2.5">
+      <div className="relative overflow-hidden rounded-xl border-2 border-amber-500/65 bg-stone-950 shadow-[0_0_24px_rgba(245,158,11,0.22)]">
+        {/* Top Showcase Vitrine Spotlight Glow */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 z-10 h-10 bg-gradient-to-b from-amber-200/20 to-transparent"
+        />
         <canvas
           ref={canvasRef}
           data-testid={`mini-arena-${plantId}`}
@@ -375,27 +386,27 @@ export function PlantMiniArena({ plantId, compact = false }: PlantMiniArenaProps
           style={{ aspectRatio: `${ARENA_LOGICAL_W} / ${ARENA_LOGICAL_H}` }}
         />
 
-        <div className="pointer-events-none absolute left-2 top-2 rounded-md border border-emerald-400/40 bg-stone-950/80 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-          Arena en Vivo
+        <div className="pointer-events-none absolute left-2 top-2 z-10 rounded-md border border-amber-300/50 bg-stone-950/85 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-200 shadow">
+          Vitrina en Vivo
         </div>
 
-        <div className="absolute bottom-2 right-2 flex items-center gap-1.5">
+        <div className="absolute bottom-2 right-2 z-10 flex items-center gap-1.5">
           <button
             type="button"
             data-testid="mini-arena-nutrient-btn"
             onClick={handleTriggerNutrient}
-            className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-emerald-300/70 bg-emerald-600/95 px-2.5 py-1 text-[11px] font-bold text-white transition-transform hover:bg-emerald-500 active:scale-95 ${
-              nutrientPulse > 0 ? 'ring-2 ring-lime-300/60' : ''
+            className={`inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-lime-200/80 bg-gradient-to-r from-emerald-500 via-lime-500 to-emerald-500 px-3 py-1 text-[11px] font-extrabold text-stone-950 shadow-[0_0_16px_rgba(132,204,22,0.7)] hover:brightness-110 cursor-pointer ${
+              nutrientPulse > 0 ? 'ring-2 ring-lime-200' : ''
             }`}
           >
-            <Zap className="h-3.5 w-3.5 text-lime-200" />
+            <Zap className="h-3.5 w-3.5 fill-current" />
             Ver Nutriente
           </button>
           <button
             type="button"
             onClick={resetArena}
             title="Reiniciar demostración"
-            className="inline-flex min-h-[34px] min-w-[34px] items-center justify-center rounded-lg border border-stone-600 bg-stone-900/90 text-stone-200 hover:bg-stone-800"
+            className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-amber-400/40 bg-stone-900/90 text-amber-100 hover:bg-stone-800 cursor-pointer"
           >
             <RotateCcw className="h-3.5 w-3.5" />
           </button>
@@ -403,24 +414,51 @@ export function PlantMiniArena({ plantId, compact = false }: PlantMiniArenaProps
       </div>
 
       {!compact && (
-        <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-          <div className="rounded-lg border border-stone-800 bg-stone-950 px-2.5 py-1.5">
-            <span className="text-stone-400">Coste Sol: </span>
-            <span className="font-bold text-amber-300 font-mono-nums">{def.cost} ☀</span>
+        <div className="grid grid-cols-1 gap-2 rounded-xl border border-amber-700/35 bg-stone-950/85 p-2.5 text-[11px] text-stone-100">
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <span className="font-semibold text-amber-200">Coste Sol</span>
+              <span className="font-bold text-amber-300 font-mono-nums">{def.cost} ☀</span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-stone-800">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-amber-400 to-yellow-300"
+                style={{ width: `${sunRatio}%` }}
+              />
+            </div>
           </div>
-          <div className="rounded-lg border border-stone-800 bg-stone-950 px-2.5 py-1.5">
-            <span className="text-stone-400">Recarga: </span>
-            <span className="font-bold text-sky-300 font-mono-nums">{def.recharge}s</span>
+
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <span className="font-semibold text-sky-200">Velocidad de Recarga</span>
+              <span className="font-bold text-sky-300 font-mono-nums">{def.recharge}s</span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-stone-800">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-sky-500 to-cyan-300"
+                style={{ width: `${rechargeRatio}%` }}
+              />
+            </div>
           </div>
-          <div className="rounded-lg border border-stone-800 bg-stone-950 px-2.5 py-1.5">
-            <span className="text-stone-400">Daño / Dureza: </span>
-            <span className="font-bold text-emerald-300 font-mono-nums">
-              {def.damage > 0 ? `${def.damage} dmg` : `${def.hp} HP`}
-            </span>
+
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <span className="font-semibold text-emerald-200">{def.damage > 0 ? 'Potencia de Daño' : 'Dureza / Vida'}</span>
+              <span className="font-bold text-emerald-300 font-mono-nums">
+                {def.damage > 0 ? `${def.damage} dmg` : `${def.hp} HP`}
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-stone-800">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-lime-400"
+                style={{ width: `${powerRatio}%` }}
+              />
+            </div>
           </div>
-          <div className="truncate rounded-lg border border-stone-800 bg-stone-950 px-2.5 py-1.5">
-            <span className="text-stone-400">Especial: </span>
-            <span className="font-semibold text-fuchsia-300">{def.role}</span>
+
+          <div className="flex items-center justify-between border-t border-stone-800 pt-1.5 text-[11px]">
+            <span className="text-stone-400">Especialidad</span>
+            <span className="font-bold text-fuchsia-300">{def.role}</span>
           </div>
         </div>
       )}

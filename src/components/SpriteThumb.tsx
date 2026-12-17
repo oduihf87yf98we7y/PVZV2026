@@ -6,9 +6,15 @@ import { ALL_ENEMIES_DB } from '../game/zombiesData';
 export function PlantThumb({
   plantId,
   size = 44,
+  animated = false,
+  popKey = 0,
+  staggerIndex = 0,
 }: {
   plantId: PlantId;
   size?: number;
+  animated?: boolean;
+  popKey?: number;
+  staggerIndex?: number;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -23,29 +29,45 @@ export function PlantThumb({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size, size);
     drawPlantSprite(ctx, plantId, size / 2, size / 2 + 3, size / 58, {
-      time: 0.3,
+      time: 0.3 + (staggerIndex % 7) * 0.25,
       armed: true,
       hidden: false,
       grown: true,
     });
-  }, [plantId, size]);
+  }, [plantId, size, staggerIndex]);
+
+  const delayMs = (staggerIndex % 8) * 180;
 
   return (
-    <canvas
-      ref={canvasRef}
-      style={{ width: size, height: size }}
-      className="shrink-0 pointer-events-none"
+    <span
+      key={popKey > 0 ? `pop-${popKey}` : 'idle'}
+      className={`inline-flex shrink-0 pointer-events-none ${
+        popKey > 0 ? 'animate-sprite-pop' : animated ? 'animate-sprite-idle' : ''
+      }`}
+      style={animated && popKey === 0 ? { animationDelay: `${delayMs}ms` } : undefined}
       aria-hidden="true"
-    />
+    >
+      <canvas
+        ref={canvasRef}
+        style={{ width: size, height: size }}
+        className="shrink-0"
+      />
+    </span>
   );
 }
 
 export function ZombieThumb({
   enemyId,
   size = 44,
+  animated = false,
+  popKey = 0,
+  staggerIndex = 0,
 }: {
   enemyId: EnemyId;
   size?: number;
+  animated?: boolean;
+  popKey?: number;
+  staggerIndex?: number;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -65,21 +87,31 @@ export function ZombieThumb({
     const thumbScale = isBoss ? size / 148 : isGarg ? size / 96 : size / 70;
     const thumbY = isBoss ? size / 2 + size * 0.14 : size / 2 + size * 0.12;
     drawZombieSprite(ctx, enemyId, size / 2 + 1, thumbY, thumbScale, {
-      time: 0.4,
+      time: 0.4 + (staggerIndex % 7) * 0.25,
       hasArmor: (def?.armorHp ?? 0) > 0,
       armorRatio: 1,
       hasShield: Boolean(def?.shieldHp),
       shieldRatio: 1,
       hasPole: enemyId === 'polevaulter',
     });
-  }, [enemyId, size]);
+  }, [enemyId, size, staggerIndex]);
+
+  const delayMs = (staggerIndex % 8) * 180;
 
   return (
-    <canvas
-      ref={canvasRef}
-      style={{ width: size, height: size }}
-      className="shrink-0 pointer-events-none"
+    <span
+      key={popKey > 0 ? `pop-${popKey}` : 'idle'}
+      className={`inline-flex shrink-0 pointer-events-none ${
+        popKey > 0 ? 'animate-sprite-pop' : animated ? 'animate-sprite-idle' : ''
+      }`}
+      style={animated && popKey === 0 ? { animationDelay: `${delayMs}ms` } : undefined}
       aria-hidden="true"
-    />
+    >
+      <canvas
+        ref={canvasRef}
+        style={{ width: size, height: size }}
+        className="shrink-0"
+      />
+    </span>
   );
 }

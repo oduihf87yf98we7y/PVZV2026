@@ -18,6 +18,17 @@
   button,
   [role='button'] {
     touch-action: manipulation;
+    transition:
+      transform 160ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      background-color 150ms ease,
+      border-color 150ms ease,
+      box-shadow 180ms ease,
+      opacity 150ms ease;
+  }
+
+  button:not(:disabled):active,
+  [role='button']:not([aria-disabled='true']):active {
+    transform: scaleX(1.04) scaleY(0.93);
   }
 
   h1, h2, h3, .font-display {
@@ -27,6 +38,147 @@
   .font-mono-nums {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
+  }
+}
+
+@keyframes screen-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.992);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes intro-logo-reveal {
+  0% {
+    opacity: 0;
+    transform: scale(0.82);
+  }
+  22% {
+    opacity: 1;
+    transform: scale(1.02);
+  }
+  78% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.1);
+  }
+}
+
+@keyframes intro-sheen {
+  0% {
+    opacity: 0;
+    transform: translateX(-140%) rotate(22deg);
+  }
+  30% {
+    opacity: 0;
+  }
+  48% {
+    opacity: 0.75;
+  }
+  65% {
+    opacity: 0;
+    transform: translateX(150%) rotate(22deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(150%) rotate(22deg);
+  }
+}
+
+@keyframes portal-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes portal-spin-rev {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes portal-breathe {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.88;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes portal-absorb-zoom {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  55% {
+    transform: scale(3.2);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(7.5);
+    opacity: 0;
+  }
+}
+
+@keyframes sprite-idle {
+  0%, 100% {
+    transform: translateY(0) scaleY(1);
+  }
+  50% {
+    transform: translateY(-2.5px) scaleY(1.03);
+  }
+}
+
+@keyframes sprite-pop {
+  0% {
+    transform: scale(0.86);
+  }
+  45% {
+    transform: scale(1.14, 0.92) translateY(-4px);
+  }
+  75% {
+    transform: scale(0.96, 1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes float-mote {
+  0%, 100% {
+    transform: translateY(0) translateX(0);
+    opacity: 0.28;
+  }
+  50% {
+    transform: translateY(-14px) translateX(6px);
+    opacity: 0.85;
+  }
+}
+
+@keyframes confetti-pop {
+  0% {
+    opacity: 1;
+    transform: translate(0, 0) scale(0.7) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--tx, 30px), var(--ty, -60px)) scale(1.15) rotate(240deg);
   }
 }
 
@@ -48,5 +200,65 @@
 
   .no-scrollbar::-webkit-scrollbar {
     display: none;
+  }
+
+  .animate-screen-enter {
+    animation: screen-enter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .animate-portal-spin {
+    animation: portal-spin 8s linear infinite;
+  }
+
+  .animate-portal-spin-rev {
+    animation: portal-spin-rev 12s linear infinite;
+  }
+
+  .animate-portal-breathe {
+    animation: portal-breathe 2.6s ease-in-out infinite;
+  }
+
+  .animate-portal-absorb {
+    animation: portal-absorb-zoom 760ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  .animate-sprite-idle {
+    animation: sprite-idle 2.4s ease-in-out infinite;
+  }
+
+  .animate-sprite-pop {
+    animation: sprite-pop 340ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+
+  .animate-float-mote {
+    animation: float-mote 4.5s ease-in-out infinite;
+  }
+
+  .animate-confetti-pop {
+    animation: confetti-pop 850ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  .animate-intro-logo {
+    animation: intro-logo-reveal 2500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  .animate-intro-sheen {
+    animation: intro-sheen 2500ms ease-in-out forwards;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  [role='button'],
+  .animate-screen-enter,
+  .animate-portal-spin,
+  .animate-portal-spin-rev,
+  .animate-portal-breathe,
+  .animate-sprite-idle,
+  .animate-sprite-pop,
+  .animate-float-mote {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

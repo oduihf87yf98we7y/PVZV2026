@@ -1560,10 +1560,10 @@ export function ZombBox({ settings = DEFAULT_SETTINGS, onBack }: ZombBoxProps) {
                     type="button"
                     data-testid="zombbox-mobile-menu-btn"
                     onClick={() => setMobileSandboxModalOpen(true)}
-                    className="flex min-h-[40px] items-center gap-2 rounded-xl border border-amber-400/75 bg-stone-950/92 px-3.5 py-1.5 text-xs font-bold text-amber-200 shadow-xl backdrop-blur-md active:scale-95 cursor-pointer"
+                    className="flex min-h-[40px] items-center gap-2 rounded-xl border border-amber-400/75 bg-stone-950/92 px-3.5 py-1.5 text-xs font-bold text-amber-200 shadow-xl backdrop-blur-md cursor-pointer"
                   >
                     <SlidersHorizontal className="h-4 w-4 text-amber-300" />
-                    <span>Opciones / Plantas / Zombis</span>
+                    <span>OPCIONES / PLANTAS</span>
                   </button>
 
                   {aimingArtillery && (

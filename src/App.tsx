@@ -4,6 +4,7 @@ import { CrazyDaveShopView } from './components/CrazyDaveShopView';
 import { DailyStreakModal } from './components/DailyStreakModal';
 import { Day7PlantChoiceModal } from './components/Day7PlantChoiceModal';
 import { GameBoard, VictoryOutcome } from './components/GameBoard';
+import { IntroSplash } from './components/IntroSplash';
 import { MobileQRModal } from './components/MobileQRModal';
 import { PWAInstallGuideModal } from './components/PWAInstallGuideModal';
 import { SaveBackupModal } from './components/SaveBackupModal';
@@ -27,7 +28,6 @@ import {
   getEffectiveUnlockedWorlds,
   getStarterSunBonus,
   hasGoldenShovel,
-  isTutorialCompleted,
   loadAndMigrateSave,
   markTutorialCompleted,
   purchaseShopItem,
@@ -52,6 +52,11 @@ export default function App() {
     const loaded = loadSettings();
     soundEngine.setVolumes(loaded.musicVolume, loaded.sfxVolume);
     return loaded;
+  });
+  const [showIntro, setShowIntro] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('autostart') !== '1';
   });
   const [screen, setScreen] = useState<Screen>('title');
   const [selectedWorldId, setSelectedWorldId] = useState<string>('ancient_egypt');
@@ -100,17 +105,13 @@ export default function App() {
     saveSettings(settings);
   }, [settings]);
 
-  // Auto-start 3-level tutorial for brand-new players (unless ?autostart=1 test flag is active)
+  // Honor ?autostart=1 test flag immediately
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1' && screen === 'title') {
       setBattleDeck(unlockedPlants.slice(0, Math.min(maxSlots, unlockedPlants.length)));
+      setShowIntro(false);
       setScreen('battle');
-      return;
-    }
-    const hasAnyProgress = Object.values(save.worldProgress).some((lv) => lv > 0);
-    if (!isTutorialCompleted(save) && !hasAnyProgress && screen === 'title') {
-      setScreen('tutorial');
     }
   }, []);
 
@@ -236,112 +237,116 @@ export default function App() {
 
   return (
     <I18nProvider language={settings.language}>
-      {screen === 'title' && (
-        <TitleScreen
-          unlockedWorldsCount={unlockedWorlds.length}
-          unlockedPlantsCount={unlockedPlants.length}
-          universalKeys={save.universalKeys}
-          coins={save.coins}
-          canClaimDaily={dailyStatus.canClaim}
-          finalTrophyEarned={Boolean(save.finalTrophyEarned)}
-          muted={save.muted}
-          quality={settings.quality}
-          isOnline={isOnline}
-          isStandalone={pwa.isStandalone}
-          canPromptInstall={pwa.canPromptInstall}
-          showPwaBanner={pwa.showBanner}
-          onInstallApp={pwa.triggerInstall}
-          onDismissPwaBanner={pwa.dismissBanner}
-          onOpenMobileQr={() => setShowMobileQr(true)}
-          onOpenSaveBackup={() => setShowSaveBackup(true)}
-          onToggleMute={handleToggleMute}
-          onPlayCampaign={() => setScreen('map')}
-          onOpenWorldMap={() => setScreen('map')}
-          onOpenShop={() => setScreen('shop')}
-          onOpenDailyStreak={() => setShowDailyStreak(true)}
-          onOpenAlmanac={() => setScreen('almanac')}
-          onOpenZombBox={() => setScreen('zombbox')}
-          onStartTutorial={() => setScreen('tutorial')}
-          onOpenOptions={() => setShowSettings(true)}
-        />
-      )}
+      {showIntro && <IntroSplash onFinish={() => setShowIntro(false)} />}
 
-      {screen === 'map' && (
-        <WorldMapCanvas
-          unlockedWorlds={unlockedWorlds}
-          completedWorlds={save.completedWorlds}
-          worldProgress={save.worldProgress}
-          universalKeys={save.universalKeys}
-          coins={save.coins}
-          keysClaimedByWorld={save.keysClaimedByWorld}
-          finalTrophyEarned={Boolean(save.finalTrophyEarned)}
-          quality={settings.quality}
-          onSelectLevel={handleSelectLevel}
-          onUnlockWorld={handleUnlockWorld}
-          onOpenShop={() => setScreen('shop')}
-          onBack={() => setScreen('title')}
-        />
-      )}
+      <div key={screen} className="animate-screen-enter">
+        {screen === 'title' && (
+          <TitleScreen
+            unlockedWorldsCount={unlockedWorlds.length}
+            unlockedPlantsCount={unlockedPlants.length}
+            universalKeys={save.universalKeys}
+            coins={save.coins}
+            canClaimDaily={dailyStatus.canClaim}
+            finalTrophyEarned={Boolean(save.finalTrophyEarned)}
+            muted={save.muted}
+            quality={settings.quality}
+            isOnline={isOnline}
+            isStandalone={pwa.isStandalone}
+            canPromptInstall={pwa.canPromptInstall}
+            showPwaBanner={pwa.showBanner}
+            onInstallApp={pwa.triggerInstall}
+            onDismissPwaBanner={pwa.dismissBanner}
+            onOpenMobileQr={() => setShowMobileQr(true)}
+            onOpenSaveBackup={() => setShowSaveBackup(true)}
+            onToggleMute={handleToggleMute}
+            onPlayCampaign={() => setScreen('map')}
+            onOpenWorldMap={() => setScreen('map')}
+            onOpenShop={() => setScreen('shop')}
+            onOpenDailyStreak={() => setShowDailyStreak(true)}
+            onOpenAlmanac={() => setScreen('almanac')}
+            onOpenZombBox={() => setScreen('zombbox')}
+            onStartTutorial={() => setScreen('tutorial')}
+            onOpenOptions={() => setShowSettings(true)}
+          />
+        )}
 
-      {screen === 'shop' && (
-        <CrazyDaveShopView
-          save={save}
-          onBuyItem={handleBuyShopItem}
-          onBack={() => setScreen('title')}
-        />
-      )}
+        {screen === 'map' && (
+          <WorldMapCanvas
+            unlockedWorlds={unlockedWorlds}
+            completedWorlds={save.completedWorlds}
+            worldProgress={save.worldProgress}
+            universalKeys={save.universalKeys}
+            coins={save.coins}
+            keysClaimedByWorld={save.keysClaimedByWorld}
+            finalTrophyEarned={Boolean(save.finalTrophyEarned)}
+            quality={settings.quality}
+            onSelectLevel={handleSelectLevel}
+            onUnlockWorld={handleUnlockWorld}
+            onOpenShop={() => setScreen('shop')}
+            onBack={() => setScreen('title')}
+          />
+        )}
 
-      {screen === 'seed_select' && (
-        <SeedSelect
-          level={activeLevel}
-          unlockedPlants={unlockedPlants}
-          maxSlots={maxSlots}
-          savedDecks={save.savedDecks ?? [[], [], []]}
-          onSaveDeckSlot={(slotIdx, deck) => setSave((prev) => saveDeckSlot(prev, slotIdx, deck))}
-          onStartBattle={(deck, imTarget) => {
-            setBattleDeck(deck);
-            setBattleImitaterTargetId(imTarget);
-            setScreen('battle');
-          }}
-          onBack={() => setScreen('map')}
-        />
-      )}
+        {screen === 'shop' && (
+          <CrazyDaveShopView
+            save={save}
+            onBuyItem={handleBuyShopItem}
+            onBack={() => setScreen('title')}
+          />
+        )}
 
-      {screen === 'battle' && (
-        <GameBoard
-          level={activeLevel}
-          deck={battleDeck.length > 0 ? battleDeck : unlockedPlants.slice(0, 5)}
-          imitaterTargetId={battleImitaterTargetId}
-          coins={save.coins}
-          goldenShovel={goldenShovel}
-          starterSunBonus={starterSunBonus}
-          muted={save.muted}
-          settings={settings}
-          onOpenSettings={() => setShowSettings(true)}
-          onToggleMute={handleToggleMute}
-          onEarnCoins={handleEarnCoins}
-          onVictory={handleBattleVictory}
-          onExitToMap={() => setScreen('map')}
-        />
-      )}
+        {screen === 'seed_select' && (
+          <SeedSelect
+            level={activeLevel}
+            unlockedPlants={unlockedPlants}
+            maxSlots={maxSlots}
+            savedDecks={save.savedDecks ?? [[], [], []]}
+            onSaveDeckSlot={(slotIdx, deck) => setSave((prev) => saveDeckSlot(prev, slotIdx, deck))}
+            onStartBattle={(deck, imTarget) => {
+              setBattleDeck(deck);
+              setBattleImitaterTargetId(imTarget);
+              setScreen('battle');
+            }}
+            onBack={() => setScreen('map')}
+          />
+        )}
 
-      {screen === 'tutorial' && (
-        <TutorialBoard
-          settings={settings}
-          alreadyRewarded={Boolean(save.tutorialRewardClaimed)}
-          onComplete={handleCompleteTutorial}
-          onSkip={handleSkipTutorial}
-        />
-      )}
+        {screen === 'battle' && (
+          <GameBoard
+            level={activeLevel}
+            deck={battleDeck.length > 0 ? battleDeck : unlockedPlants.slice(0, 5)}
+            imitaterTargetId={battleImitaterTargetId}
+            coins={save.coins}
+            goldenShovel={goldenShovel}
+            starterSunBonus={starterSunBonus}
+            muted={save.muted}
+            settings={settings}
+            onOpenSettings={() => setShowSettings(true)}
+            onToggleMute={handleToggleMute}
+            onEarnCoins={handleEarnCoins}
+            onVictory={handleBattleVictory}
+            onExitToMap={() => setScreen('map')}
+          />
+        )}
 
-      {screen === 'almanac' && (
-        <Almanac
-          unlockedPlants={unlockedPlants}
-          onBack={() => setScreen('title')}
-        />
-      )}
+        {screen === 'tutorial' && (
+          <TutorialBoard
+            settings={settings}
+            alreadyRewarded={Boolean(save.tutorialRewardClaimed)}
+            onComplete={handleCompleteTutorial}
+            onSkip={handleSkipTutorial}
+          />
+        )}
 
-      {screen === 'zombbox' && <ZombBox settings={settings} onBack={() => setScreen('title')} />}
+        {screen === 'almanac' && (
+          <Almanac
+            unlockedPlants={unlockedPlants}
+            onBack={() => setScreen('title')}
+          />
+        )}
+
+        {screen === 'zombbox' && <ZombBox settings={settings} onBack={() => setScreen('title')} />}
+      </div>
 
       {showDailyStreak && (
         <DailyStreakModal
