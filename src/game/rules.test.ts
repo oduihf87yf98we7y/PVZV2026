@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { TRANSLATIONS, translate } from './i18n';
 import { PLANT_ORDER, PLANTS_DB } from './plantsData';
-import { buildMobileShareUrls, generateQrMatrix } from './qrCode';
 import {
   DEFAULT_SETTINGS,
   SETTINGS_KEY,
@@ -11,7 +10,7 @@ import {
   importSaveCode,
   sanitizeSettings,
 } from './settings';
-import { DAILY_STREAK_REWARDS, DAY7_CREATOR_PLANTS, SHOP_CATALOG, SHOP_PLANT_IDS } from './shopData';
+import { DAILY_STREAK_REWARDS, DAY7_CREATOR_PLANTS, SHOP_CATALOG, SHOP_PLANT_IDS, getMostExpensiveShopPlantPrice } from './shopData';
 import {
   BOXER_EXCLUDED_WORLDS,
   TOTAL_CAMPAIGN_LEVELS,
@@ -79,17 +78,20 @@ import {
 import { getGargantuarTheme, getWorld2038Style } from './renderGargantuars';
 import { WORLD_THEMES } from './renderWorlds';
 import {
+  CHRISTMAS_GIFT_KEY,
   DEFAULT_OPEN_WORLDS,
   DEFAULT_SAVE,
   INITIAL_STARTER_PLANTS,
   RESET_MIGRATION_FLAG,
   SAVE_KEY,
   applyLevelVictoryToSave,
+  claimChristmasGift,
   claimDailyStreakReward,
   getDailyStreakStatus,
   getEffectiveMaxSlots,
   getLockedCreatorDay7Plants,
   getStarterSunBonus,
+  hasClaimedChristmasGift,
   hasGoldenShovel,
   loadAndMigrateSave,
   performOneTimeResetV3,
@@ -111,13 +113,13 @@ import {
 } from './workshopData';
 import { PlantId, PlantInstance } from './types';
 
-test('Catalog invariants: 185 plants (6 starters + 114 L1/L5/L9 world + 65 shop, zero overlap), 287 selectable enemies (59 base + 152 world specials + 38 Zombisteins + 38 Zombots), 38 worlds, 380 levels, WaveDirector rules', () => {
-  assert.equal(PLANT_ORDER.length, 185);
-  assert.equal(Object.keys(PLANTS_DB).length, 185);
+test('Catalog invariants: 195 plants (6 starters + 114 L1/L5/L9 world + 75 shop, zero overlap), 287 selectable enemies (59 base + 152 world specials + 38 Zombisteins + 38 Zombots), 38 worlds, 380 levels, WaveDirector rules', () => {
+  assert.equal(PLANT_ORDER.length, 195);
+  assert.equal(Object.keys(PLANTS_DB).length, 195);
   assert.equal(PLANTS_DB.tear_onion.cost, 25);
-  assert.equal(SHOP_PLANT_IDS.length, 65);
+  assert.equal(SHOP_PLANT_IDS.length, 75);
   assert.equal(DAY7_CREATOR_PLANTS.length, 5);
-  assert.equal(SHOP_CATALOG.length, 68);
+  assert.equal(SHOP_CATALOG.length, 78);
   assert.equal(PLANT_ORDER.includes('tangle_kelp' as never), false);
   assert.equal(ORIGINAL_BASE_SPECIAL_ORDER.length, 59);
   assert.equal(WORLD_EXTRA_ZOMBIE_ORDER.length, 114);
@@ -161,7 +163,7 @@ test('Catalog invariants: 185 plants (6 starters + 114 L1/L5/L9 world + 65 shop,
   assert.equal(WORLDS_BY_ID.halloween_fan_world.unlockL5, 'steam_potato');
   assert.equal(WORLDS_BY_ID.halloween_fan_world.unlockL9, 'mecha_pea');
 
-  // Verify 6 starters + 114 world L1/L5/L9 + 65 shop plants cover all 185 plants with zero overlap
+  // Verify 6 starters + 114 world L1/L5/L9 + 75 shop plants cover all 195 plants with zero overlap
   const starterSet = new Set(INITIAL_STARTER_PLANTS);
   const worldSet = new Set<string>();
   const shopSet = new Set<string>(SHOP_PLANT_IDS);
@@ -179,9 +181,9 @@ test('Catalog invariants: 185 plants (6 starters + 114 L1/L5/L9 world + 65 shop,
   }
   assert.equal(starterSet.size, 6);
   assert.equal(worldSet.size, 114);
-  assert.equal(shopSet.size, 65);
+  assert.equal(shopSet.size, 75);
   const unlockedSet = new Set([...starterSet, ...worldSet, ...shopSet]);
-  assert.equal(unlockedSet.size, 185);
+  assert.equal(unlockedSet.size, 195);
 
   // Verify 38 * 10 = 380 deterministic levels, clean majority (>60% empty of special events),
   // first 32s Tier-1 only, Titan rules, and Zomboss on 10/20/30/38
@@ -1685,27 +1687,6 @@ test('19. Lawnmower anti-tunneling, Game Over guard, and house patio direction',
   assert.ok(miner.baseSpeed >= 0, 'Miner pushed onto patio must not walk backwards away from house');
 });
 
-test('20. Local SVG QR matrix generator & mobile share URL builder', () => {
-  const urlsLocal = buildMobileShareUrls('http://localhost:3000/');
-  assert.equal(urlsLocal.isLocalhost, true);
-  assert.equal(urlsLocal.playUrl, 'http://localhost:3000/');
-  assert.equal(urlsLocal.installUrl, 'http://localhost:3000/?install=1');
-
-  const urlsLan = buildMobileShareUrls('192.168.1.42:3000');
-  assert.equal(urlsLan.isLocalhost, false);
-  assert.equal(urlsLan.playUrl, 'http://192.168.1.42:3000/');
-  assert.equal(urlsLan.installUrl, 'http://192.168.1.42:3000/?install=1');
-
-  const qrInstall = generateQrMatrix(urlsLan.installUrl);
-  assert.ok(qrInstall.size >= 21 && (qrInstall.size - 21) % 4 === 0);
-  assert.equal(qrInstall.modules.length, qrInstall.size);
-  assert.equal(qrInstall.modules[0].length, qrInstall.size);
-  // Top-left finder corners must be dark
-  assert.equal(qrInstall.modules[0][0], true);
-  assert.equal(qrInstall.modules[6][6], true);
-  assert.equal(qrInstall.modules[0][qrInstall.size - 1], true);
-  assert.equal(qrInstall.modules[qrInstall.size - 1][0], true);
-});
 
 test('21. JSON save backup export and import roundtrip', () => {
   const json = exportSaveJson({ ...DEFAULT_SAVE, coins: 4321 });
@@ -2122,4 +2103,175 @@ test('Tutorial mode keeps phase=playing with empty spawnQueue and allows immedia
   assert.equal(sim.sun, 0);
   assert.equal(sim.grid[2][2].inner?.id, 'peashooter');
 });
+
+test('Christmas gift delivers dynamic max shop plant price (Parsley 5000 coins) once via localStorage flag', () => {
+  const maxPrice = getMostExpensiveShopPlantPrice();
+  assert.equal(maxPrice, 5000);
+  assert.equal(PLANTS_DB.parsley.shopPrice, 5000);
+
+  const mem: Record<string, string> = {};
+  const mockStorage = {
+    getItem: (k: string) => mem[k] ?? null,
+    setItem: (k: string, v: string) => {
+      mem[k] = v;
+    },
+  };
+
+  assert.equal(hasClaimedChristmasGift(mockStorage), false);
+  const save0 = loadAndMigrateSave();
+  const first = claimChristmasGift(save0, mockStorage);
+  assert.equal(first.claimed, true);
+  assert.equal(first.amount, 5000);
+  assert.equal(first.nextSave.coins, save0.coins + 5000);
+  assert.equal(mem[CHRISTMAS_GIFT_KEY], 'true');
+  assert.equal(hasClaimedChristmasGift(mockStorage), true);
+
+  const second = claimChristmasGift(first.nextSave, mockStorage);
+  assert.equal(second.claimed, false);
+  assert.equal(second.nextSave.coins, first.nextSave.coins);
+
+  // Purchase Parsley with exact gifted 5000 coins
+  const bought = purchaseShopItem(first.nextSave, 'parsley');
+  assert.equal(bought.success, true);
+  assert.equal(bought.nextSave.unlockedPlants.includes('parsley'), true);
+  assert.equal(bought.nextSave.coins, save0.coins);
+});
+
+test('10 New Crazy Dave Shop Plants: prices, unique dragon elements, Furia, pierce, acid debuff, intangibility, healing, split, whip, lavender', () => {
+  const newShopIds: PlantId[] = [
+    'parsley',
+    'cilantro',
+    'ultimate_snapdragon',
+    'acid_pineapple',
+    'gloomy_orchid',
+    'golden_tomato',
+    'ghost_pepper',
+    'electric_rose',
+    'whip_ivy',
+    'lavender',
+  ];
+  const shopIdSet = new Set<string>(SHOP_PLANT_IDS);
+  for (const id of newShopIds) {
+    assert.equal(shopIdSet.has(id), true, `${id} must be in SHOP_PLANT_IDS`);
+    assert.equal(PLANTS_DB[id].group, 'shop');
+    assert.ok((PLANTS_DB[id].shopPrice ?? 0) >= 2200);
+  }
+
+  const sim = createGameSimulation({
+    mode: 'campaign',
+    worldId: 'ancient_egypt',
+    levelNum: 1,
+    selectedPlants: newShopIds,
+  });
+  sim.spawnQueue = [];
+  sim.totalSpawns = 0;
+  sim.graceTimer = 9999;
+  sim.sun = 5000;
+
+  // 1) Parsley: forward+backward melee ignoring shield + <50% HP Furia doubles speed
+  assert.equal(plantSeedAt(sim, 0, 2, 4).ok, true);
+  const parsley = sim.grid[2][4].inner!;
+  const px = gridToPixel(2, 4).x;
+  const shieldFront = spawnZombie(sim, 'buckethead', 2, px + 70);
+  shieldFront.shieldHp = 400;
+  shieldFront.maxShieldHp = 400;
+  const zBack = spawnZombie(sim, 'basic', 2, px - 60);
+  const zFrontHpBefore = shieldFront.hp + shieldFront.armorHp;
+  const zBackHpBefore = zBack.hp;
+  parsley.attackTimer = 0.01;
+  stepSimulation(sim, 0.05);
+  assert.ok(shieldFront.hp + shieldFront.armorHp < zFrontHpBefore, 'Parsley ignores shield and damages front');
+  assert.ok(zBack.hp < zBackHpBefore, 'Parsley strikes behind up to 1.5 tiles');
+  const normalCd = parsley.attackTimer;
+  // Furia (<50% HP) halves attack cooldown (0.4 -> 0.2)
+  parsley.hp = Math.floor(parsley.maxHp * 0.4);
+  parsley.attackTimer = 0.01;
+  stepSimulation(sim, 0.05);
+  assert.ok(parsley.attackTimer < normalCd * 0.65, 'Parsley Furia mode doubles attack speed');
+
+  // 2) Ultimate Snapdragon: assigns 3 unique dragon elements with no repeats
+  assert.equal(plantSeedAt(sim, 2, 1, 2).ok, true);
+  const ultDragon = sim.grid[1][2].inner!;
+  assert.equal(ultDragon.ultimateDragonLanes?.length, 3);
+  assert.equal(new Set(ultDragon.ultimateDragonLanes).size, 3, 'Ultimate Snapdragon must assign 3 distinct dragon elements');
+  const dragonTarget = spawnZombie(sim, 'conehead', 1, gridToPixel(1, 3).x);
+  const dtHp0 = dragonTarget.hp + dragonTarget.armorHp;
+  sim.plantFood = 1;
+  triggerPlantFood(sim, 1, 2);
+  stepSimulation(sim, 0.05);
+  assert.ok(dragonTarget.hp + dragonTarget.armorHp < dtHp0, 'Ultimate Snapdragon Plant Food blasts targets');
+
+  // 3) Acid Pineapple: corrodes zombie armor making them take +30% extra damage from all plants
+  assert.equal(plantSeedAt(sim, 3, 3, 1).ok, true);
+  const zNormal = spawnZombie(sim, 'buckethead', 0, gridToPixel(0, 7).x);
+  const zAcid = spawnZombie(sim, 'buckethead', 3, gridToPixel(3, 6).x);
+  zAcid.acidCorrodeTimer = 5.0;
+  const nBefore = zNormal.armorHp;
+  const aBefore = zAcid.armorHp;
+  damageZombie(sim, zNormal, 100);
+  damageZombie(sim, zAcid, 100);
+  assert.equal(nBefore - zNormal.armorHp, 100);
+  assert.equal(aBefore - zAcid.armorHp, 130, 'Corroded zombie must take 30% extra damage');
+
+  // 4) Ghost Pepper: intangible (zombies cannot bite it) and damages nearby zombies
+  assert.equal(plantSeedAt(sim, 6, 4, 4).ok, true);
+  const gp = sim.grid[4][4].inner!;
+  const gpStartHp = gp.hp;
+  const zWalkOver = spawnZombie(sim, 'basic', 4, gridToPixel(4, 4).x);
+  const zwStartHp = zWalkOver.hp;
+  for (let i = 0; i < 12; i++) stepSimulation(sim, 0.05);
+  assert.equal(gp.hp, gpStartHp, 'Ghost Pepper must be intangible to zombie bites');
+  assert.ok(zWalkOver.hp < zwStartHp, 'Ghost Pepper burns zombies passing through');
+
+  // 5) Golden Tomato: produces sun and heals plant directly ahead
+  sim.sun = 5000;
+  sim.seedSlots[0].cooldownRemaining = 0;
+  assert.equal(plantSeedAt(sim, 5, 0, 2).ok, true);
+  assert.equal(plantSeedAt(sim, 0, 0, 3).ok, true); // parsley injured in front of golden_tomato
+  const frontPlant = sim.grid[0][3].inner!;
+  frontPlant.hp = Math.floor(frontPlant.maxHp * 0.5);
+  const hpBeforeHeal = frontPlant.hp;
+  const tomato = sim.grid[0][2].inner!;
+  tomato.attackTimer = 0.02;
+  const sunsBefore = sim.suns.length;
+  stepSimulation(sim, 0.05);
+  assert.ok(sim.suns.length > sunsBefore, 'Golden Tomato produces sun');
+  assert.ok(frontPlant.hp > hpBeforeHeal, 'Golden Tomato heals plant ahead');
+
+  // 6) Cilantro (3-pierce pure), Gloomy Orchid (slow), Electric Rose (split), Whip Ivy (2.5-tile knockback), Lavender (3-lane pierce)
+  assert.equal(plantSeedAt(sim, 1, 0, 1).ok, true); // cilantro
+  assert.equal(plantSeedAt(sim, 4, 1, 1).ok, true); // gloomy_orchid
+  assert.equal(plantSeedAt(sim, 7, 2, 1).ok, true); // electric_rose
+  assert.equal(plantSeedAt(sim, 8, 3, 2).ok, true); // whip_ivy
+  assert.equal(plantSeedAt(sim, 9, 4, 1).ok, true); // lavender
+  const cilZ1 = spawnZombie(sim, 'buckethead', 0, gridToPixel(0, 6).x);
+  const cilZ2 = spawnZombie(sim, 'buckethead', 0, gridToPixel(0, 7).x);
+  const cilZ1Hp0 = cilZ1.hp;
+  const cilZ2Hp0 = cilZ2.hp;
+  shieldFront.isDead = true;
+  zBack.isDead = true;
+  const roseTarget = spawnZombie(sim, 'basic', 2, gridToPixel(2, 6).x);
+  const roseSplashed = spawnZombie(sim, 'basic', 2, gridToPixel(2, 6).x + 35);
+  const roseHp0 = roseTarget.hp;
+  const lavZ = spawnZombie(sim, 'conehead', 3, gridToPixel(3, 6).x);
+  lavZ.shieldHp = 300;
+  lavZ.maxShieldHp = 300;
+  const lavHp0 = lavZ.hp + lavZ.armorHp;
+  const whipTarget = spawnZombie(sim, 'basic', 3, gridToPixel(3, 4).x);
+  const wtX0 = whipTarget.x;
+  const wtHp0 = whipTarget.hp;
+  const orchidTarget = spawnZombie(sim, 'basic', 1, gridToPixel(1, 7).x);
+  sim.grid[0][1].inner!.attackTimer = 0.01;
+  sim.grid[1][1].inner!.attackTimer = 0.01;
+  sim.grid[2][1].inner!.attackTimer = 0.01;
+  sim.grid[3][2].inner!.attackTimer = 0.01;
+  sim.grid[4][1].inner!.attackTimer = 0.01;
+  for (let i = 0; i < 40; i++) stepSimulation(sim, 0.05);
+  assert.ok(cilZ1.hp < cilZ1Hp0 && cilZ2.hp < cilZ2Hp0, 'Cilantro pierces armor and hits multiple zombies');
+  assert.ok(roseTarget.hp < roseHp0 || roseSplashed.hp < roseSplashed.maxHp, 'Electric Rose shocks and splits');
+  assert.ok(lavZ.hp + lavZ.armorHp < lavHp0, 'Lavender fires 3-lane shield-ignoring bursts');
+  assert.ok(whipTarget.hp < wtHp0 && whipTarget.x >= wtX0, 'Whip Ivy strikes up to 2.5 tiles and knocks back');
+  assert.ok(orchidTarget.slowTimer > 0 || orchidTarget.hp < orchidTarget.maxHp, 'Gloomy Orchid hits and slows lane zombies');
+});
+
 

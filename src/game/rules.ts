@@ -2,6 +2,7 @@ import { soundEngine } from './audio';
 import {
   BoardHazard,
   CellState,
+  DragonElement,
   EnemyId,
   GameSimulationState,
   Lawnmower,
@@ -1035,7 +1036,8 @@ export function createPlantInstance(
     plantId === 'moonflower' ||
     plantId === 'night_dahlia' ||
     plantId === 'eclipse_sunflower' ||
-    plantId === 'crystal_sunflower';
+    plantId === 'crystal_sunflower' ||
+    plantId === 'golden_tomato';
   const baseHp =
     plantId === 'red_stinger'
       ? col <= 2
@@ -1065,6 +1067,8 @@ export function createPlantInstance(
       ? 1.0
       : plantId === 'caulipower'
       ? 4.0
+      : plantId === 'parsley' || plantId === 'ghost_pepper' || plantId === 'whip_ivy'
+      ? 0.25
       : 0.4,
     specialTimer: plantId === 'tangerine' ? 12.0 : plantId === 'welwitschia_mirage' ? 0.1 : 0,
     chargeTimer: 0,
@@ -1122,6 +1126,8 @@ export function createPlantInstance(
     eclipsePhase: plantId === 'eclipse_sunflower' ? 'sun' : undefined,
     crystalBiteCount: 0,
     crystalDropTotal: 0,
+    ultimateDragonLanes:
+      plantId === 'ultimate_snapdragon' ? pickThreeUniqueDragonElements() : undefined,
   };
 
   if (plantId === 'portal_lotus') {
@@ -1580,6 +1586,9 @@ export function damageZombie(
   }
   if ((z.tearBlindTimer ?? 0) > 0) {
     dmg *= 1.15;
+  }
+  if ((z.acidCorrodeTimer ?? 0) > 0) {
+    dmg *= 1.3;
   }
   if (z.isFrozenIceBlock) {
     dmg *= 1.2;
@@ -4736,6 +4745,178 @@ export function triggerPlantFood(
         }
       }
       soundEngine.playAcid();
+      break;
+    }
+    case 'parsley': {
+      p.hp = Math.min(p.maxHp, p.hp + Math.round(p.maxHp * 0.4));
+      for (const z of sim.zombies) {
+        if (!z.isDead && !z.hypnotized && z.row === row && Math.abs(z.x - px.x) <= 2.3 * CELL_W) {
+          damageZombie(sim, z, 540, { ignoreShield: true });
+          const wsZ = z.customWorkshopId ? getWorkshopZombie(z.customWorkshopId) : undefined;
+          if (!wsZ?.immunities.knockbackImmune) {
+            z.x = Math.min(CANVAS_W - 20, Math.max(GRID_ORIGIN_X, z.x + (z.x >= px.x ? 1 : -1) * 0.5 * CELL_W));
+          }
+        }
+      }
+      sim.fumeClouds.push({ kind: 'thyme', x: px.x, y: px.y, radius: 165, life: 0.38, maxLife: 0.38 });
+      spawnParticles(sim, px.x, px.y, '#22c55e', 18, 140);
+      addFloatingText(sim, px.x, px.y - 34, '¡Torbellino +HP!', '#4ade80');
+      soundEngine.playSmash();
+      break;
+    }
+    case 'cilantro': {
+      for (let i = 0; i < 18; i++) {
+        sim.projectiles.push(
+          makeProj(sim, 'cilantro_leaf', row, px.x + 18 + i * 10, px.y - 6, 620, 0, 48, {
+            piercing: true,
+            pierceLeft: 99,
+            ignoreArmor: true,
+            ignoreShield: true,
+          }),
+        );
+      }
+      soundEngine.playShoot();
+      break;
+    }
+    case 'ultimate_snapdragon': {
+      const lanes = p.ultimateDragonLanes ?? pickThreeUniqueDragonElements();
+      for (let off = -1; off <= 1; off++) {
+        const tr = row + off;
+        if (tr < 0 || tr >= rows) continue;
+        fireUltimateDragonElement(sim, tr, col, px.x, lanes[off + 1], true, 1);
+      }
+      addFloatingText(sim, px.x, px.y - 36, '¡Tridente Dragón!', '#fbbf24');
+      break;
+    }
+    case 'acid_pineapple': {
+      for (const z of sim.zombies) {
+        if (!z.isDead && !z.hypnotized && Math.abs(z.row - row) <= 1 && Math.abs(z.x - px.x) <= 2.5 * CELL_W) {
+          damageZombie(sim, z, 360, { ignoreShield: true });
+          z.acidCorrodeTimer = Math.max(z.acidCorrodeTimer ?? 0, 8.0);
+          z.customPoisonDps = Math.max(z.customPoisonDps ?? 0, 22);
+          z.customPoisonTimer = Math.max(z.customPoisonTimer ?? 0, 5.0);
+        }
+      }
+      sim.fumeClouds.push({ kind: 'spore_toxic', x: px.x + 40, y: px.y, radius: 195, life: 0.45, maxLife: 0.45 });
+      spawnParticles(sim, px.x + 30, px.y, '#a3e635', 22, 160);
+      addFloatingText(sim, px.x, px.y - 34, '¡Ácido 3×3 (+30%)!', '#bef264');
+      soundEngine.playAcid();
+      break;
+    }
+    case 'gloomy_orchid': {
+      for (const z of sim.zombies) {
+        if (!z.isDead && !z.hypnotized && z.row === row && z.x >= px.x - 15) {
+          damageZombie(sim, z, 240, { ignoreShield: true });
+          if (z.ccImmunityTimer <= 0 && z.id !== 'zomboni' && z.id !== 'garg_frost') {
+            z.slowAmount = Math.max(z.slowAmount, 0.65);
+            z.slowTimer = Math.max(z.slowTimer, 7.0);
+          }
+        }
+      }
+      sim.fumeClouds.push({ kind: 'lavender_mist', x: px.x + 170, y: px.y, radius: 220, life: 0.5, maxLife: 0.5 });
+      soundEngine.playHeal();
+      break;
+    }
+    case 'golden_tomato': {
+      if (!sim.infiniteSun) {
+        for (let k = 0; k < 4; k++) {
+          sim.suns.push({
+            uid: allocUid(sim),
+            x: px.x + (k - 1.5) * 20,
+            y: px.y - 16,
+            targetY: px.y + 18,
+            amount: 50,
+            lifetime: 0,
+            maxLifetime: 12,
+            fromSky: false,
+            collected: false,
+            collectProgress: 0,
+          });
+        }
+      }
+      if (col + 1 < COLS) {
+        const front = getPlantAt(sim, row, col + 1);
+        if (front) {
+          front.hp = front.maxHp;
+          front.chillTimer = 0;
+          front.stunTimer = 0;
+          const fpx = gridToPixel(row, col + 1);
+          spawnParticles(sim, fpx.x, fpx.y - 8, '#fde047', 16, 100);
+          addFloatingText(sim, fpx.x, fpx.y - 30, '¡Curación 100%!', '#fde047');
+        }
+      }
+      addFloatingText(sim, px.x, px.y - 38, '+200 ☀ Dorado!', '#facc15');
+      soundEngine.playHeal();
+      break;
+    }
+    case 'ghost_pepper': {
+      for (const z of sim.zombies) {
+        if (
+          !z.isDead &&
+          !z.hypnotized &&
+          ((z.row === row && z.x >= px.x - 1.5 * CELL_W) ||
+            (Math.abs(z.row - row) <= 1 && Math.abs(z.x - px.x) <= 1.8 * CELL_W))
+        ) {
+          damageZombie(sim, z, 520, { isFire: true, ignoreArmor: true, ignoreShield: true });
+          z.burnTimer = Math.max(z.burnTimer ?? 0, 4.0);
+          z.burnDps = Math.max(z.burnDps ?? 0, 35);
+        }
+      }
+      sim.fumeClouds.push({ kind: 'spectral_fire', x: px.x + 120, y: px.y, radius: 220, life: 0.5, maxLife: 0.5 });
+      spawnParticles(sim, px.x, px.y, '#38bdf8', 20, 150);
+      soundEngine.playExplosion();
+      break;
+    }
+    case 'electric_rose': {
+      for (const dr of [-1, 0, 1]) {
+        const tr = row + dr;
+        if (tr < 0 || tr >= rows) continue;
+        const ty = simGridToPixel(sim, tr, col).y - 6;
+        for (let k = 0; k < 4; k++) {
+          sim.projectiles.push(
+            makeProj(sim, 'electric_thorn', tr, px.x + 20 + k * 14, ty, 520, dr * 18, 75, {
+              isElectric: true,
+              chainElectric: true,
+              splitElectricOnHit: true,
+              aoeRadius: 80,
+              splashDamage: 40,
+            }),
+          );
+        }
+      }
+      soundEngine.playZap();
+      break;
+    }
+    case 'whip_ivy': {
+      for (const z of sim.zombies) {
+        if (!z.isDead && !z.hypnotized && z.row === row && z.x >= px.x - 20 && z.x <= px.x + 3.2 * CELL_W) {
+          damageZombie(sim, z, 420, { ignoreShield: true });
+          const wsZ = z.customWorkshopId ? getWorkshopZombie(z.customWorkshopId) : undefined;
+          if (!wsZ?.immunities.knockbackImmune) {
+            z.x = Math.min(CANVAS_W - 20, z.x + 1.6 * CELL_W);
+          }
+        }
+      }
+      sim.fumeClouds.push({ kind: 'dragon_wind', x: px.x + 120, y: px.y, radius: 170, life: 0.35, maxLife: 0.35 });
+      spawnParticles(sim, px.x + 90, px.y, '#4ade80', 18, 140);
+      soundEngine.playSmash();
+      break;
+    }
+    case 'lavender': {
+      for (const dr of [-1, 0, 1]) {
+        const tr = row + dr;
+        if (tr < 0 || tr >= rows) continue;
+        const ty = simGridToPixel(sim, tr, col).y - 6;
+        sim.projectiles.push(
+          makeProj(sim, 'lavender_burst', tr, px.x + 22, ty, 560, 0, 220, {
+            piercing: true,
+            pierceLeft: 99,
+            ignoreShield: true,
+          }),
+        );
+        sim.fumeClouds.push({ kind: 'lavender_mist', x: px.x + 150, y: ty, radius: 165, life: 0.42, maxLife: 0.42 });
+      }
+      soundEngine.playShoot();
       break;
     }
     default: {
@@ -8946,6 +9127,371 @@ function stepSinglePlant(
           }
           return;
         }
+        // #186 Perejil: fast 1.5-cell melee forward & backward ignoring shields; <50% HP Furia (x2 speed)
+        if (p.id === 'parsley') {
+          p.attackTimer -= dt * rate;
+          if (p.attackTimer <= 0) {
+            const targets = sim.zombies
+              .filter(
+                (z) =>
+                  !z.isDead &&
+                  !z.hypnotized &&
+                  z.row === r &&
+                  !z.underground &&
+                  Math.abs(z.x - px.x) <= 1.55 * CELL_W,
+              )
+              .sort((a, b) => Math.abs(a.x - px.x) - Math.abs(b.x - px.x))
+              .slice(0, 3);
+            if (targets.length > 0) {
+              const enraged = p.hp < p.maxHp * 0.5;
+              p.attackTimer = enraged ? 0.2 : 0.4;
+              p.attackAnimTimer = enraged ? 0.16 : 0.24;
+              p.punchHand = p.punchHand === 0 ? 1 : 0;
+              for (const tz of targets) {
+                const rm = rollMeleeOpts({ ignoreShield: true });
+                damageZombie(sim, tz, 28 * dmgMult * rm.mult, rm.opts);
+              }
+              soundEngine.playHit();
+            }
+          }
+          return;
+        }
+        // #187 Cilantro: 3 sharp leaves piercing up to 3 zombies with pure damage (ignores armor & shield)
+        if (p.id === 'cilantro') {
+          p.attackTimer -= dt * rate;
+          if (p.attackTimer <= 0 && hasVisibleTargetInLane(sim, r, px.x)) {
+            p.attackTimer = 1.5;
+            p.attackAnimTimer = 0.28;
+            for (let k = 0; k < 3; k++) {
+              sim.projectiles.push(
+                makeProj(sim, 'cilantro_leaf', r, px.x + 20 + k * 14, px.y - 6, 560, 0, 26 * dmgMult, {
+                  piercing: true,
+                  pierceLeft: 3,
+                  ignoreArmor: true,
+                  ignoreShield: true,
+                }),
+              );
+            }
+            soundEngine.playShoot();
+          }
+          return;
+        }
+        // #188 Boca de Dragón Definitivo: 3 distinct random dragon elements across rows r-1, r, r+1
+        if (p.id === 'ultimate_snapdragon') {
+          p.attackTimer -= dt * rate;
+          if (p.attackTimer <= 0) {
+            const hasTarget = sim.zombies.some(
+              (z) =>
+                !z.isDead &&
+                !z.hypnotized &&
+                Math.abs(z.row - r) <= 1 &&
+                z.x >= px.x - 15 &&
+                z.x <= px.x + 3.4 * CELL_W,
+            );
+            if (hasTarget) {
+              p.attackTimer = 1.35;
+              p.attackAnimTimer = 0.34;
+              const lanes = p.ultimateDragonLanes ?? pickThreeUniqueDragonElements();
+              if (!p.ultimateDragonLanes) p.ultimateDragonLanes = lanes;
+              for (let off = -1; off <= 1; off++) {
+                const tr = r + off;
+                if (tr < 0 || tr >= rows) continue;
+                fireUltimateDragonElement(sim, tr, c, px.x, lanes[off + 1], false, dmgMult);
+              }
+            }
+          }
+          return;
+        }
+        // #189 Piña Ácida: acid slices with DoT + +30% damage taken debuff (acidCorrodeTimer)
+        if (p.id === 'acid_pineapple') {
+          p.attackTimer -= dt * rate;
+          if (p.attackTimer <= 0 && hasVisibleTargetInLane(sim, r, px.x)) {
+            p.attackTimer = 1.8;
+            p.attackAnimTimer = 0.25;
+            sim.projectiles.push(
+              makeProj(sim, 'acid_slice', r, px.x + 20, px.y - 6, 460, 0, 34 * dmgMult, {
+                corrodesArmor: true,
+                appliesCustomPoisonDps: 14,
+                appliesCustomPoisonSec: 4.0,
+              }),
+            );
+            soundEngine.playAcid();
+          }
+          return;
+        }
+        // #190 Orquídea Sombría: purple spores in straight line that slow zombies reliably
+        if (p.id === 'gloomy_orchid') {
+          p.attackTimer -= dt * rate;
+          if (p.attackTimer <= 0 && hasVisibleTargetInLane(sim, r, px.x)) {
+            p.attackTimer = 1.4;
+            p.attackAnimTimer = 0.22;
+            sim.projectiles.push(
+              makeProj(sim, 'orchid_spore', r, px.x + 20, px.y - 6, 470, 0, 24 * dmgMult, {
+                appliesSlow: 0.4,
+              }),
+            );
+            soundEngine.playShoot();
+          }
+          return;
+        }
+        // #191 Tomate Dorado: produces +50 sun every 11s + heals plant directly ahead (+120 HP)
+        if (p.id === 'golden_tomato') {
+          p.attackTimer -= dt * rate;
+          if (p.attackTimer <= 0) {
+            p.attackTimer = 11.0;
+            p.attackAnimTimer = 0.32;
+            if (!sim.infiniteSun) {
+              sim.suns.push({
+                uid: allocUid(sim),
+                x: px.x + (Math.random() - 0.5) * 16,
+                y: px.y - 18,
+                targetY: px.y + 18,
+                amount: 50,
+                lifetime: 0,
+                maxLifetime: 10,
+                fromSky: false,
+                collected: false,
+                collectProgress: 0,
+              });
+            }
+            if (c + 1 < COLS) {
+              const front = getPlantAt(sim, r, c + 1);
+              if (front && front.hp < front.maxHp) {
+                front.hp = Math.min(front.maxHp, front.hp + 120);
+                const fpx = gridToPixel(r, c + 1);
+                spawnParticles(sim, fpx.x, fpx.y - 8, '#fde047', 10, 70);
+                addFloatingText(sim, fpx.x, fpx.y - 24, '+120 ♥', '#fde047');
+                soundEngine.playHeal();
+              }
+            }
+          }
+          return;
+        }
+        // #192 Chile Fantasma: intangible, continuously burns passing zombies on/near its tile
+        if (p.id === 'ghost_pepper') {
+          p.attackTimer -= dt * rate;
+          if (p.attackTimer <= 0) {
+            const victims = sim.zombies.filter(
+              (z) =>
+                !z.isDead &&
+                !z.hypnotized &&
+                !z.underground &&
+                Math.abs(z.row - r) <= 1 &&
+                Math.abs(z.x - px.x) <= 0.85 * CELL_W,
+            );
+            if (victims.length > 0) {
+              p.attackTimer = 0.5;
+              p.attackAnimTimer = 0.28;
+              for (const tz of victims) {
+                const rm = rollMeleeOpts({ isFire: true, ignoreArmor: true, ignoreShield: true });
+                damageZombie(sim, tz, 22 * dmgMult * rm.mult, rm.opts);
+                tz.burnTimer = Math.max(tz.burnTimer ?? 0, 2.5);
+                tz.burnDps = Math.max(tz.burnDps ?? 0, 18);
+              }
+              sim.fumeClouds.push({ kind: 'spectral_fire', x: px.x, y: px.y, radius: 75, life: 0.25, maxLife: 0.25 });
+            }
+          }
+          return;
+        }
+        // #193 Rosa (Eléctrica): charged thorns splitting on hit and shocking nearby zombies in small radius
+        if (p.id === 'electric_rose') {
+          p.attackTimer -= dt * rate;
+          if (p.attackTimer <= 0 && hasVisibleTargetInLane(sim, r, px.x)) {
+            p.attackTimer = 1.6;
+            p.attackAnimTimer = 0.24;
+            sim.projectiles.push(
+              makeProj(sim, 'electric_thorn', r, px.x + 20, px.y - 6, 480, 0, 32 * dmgMult, {
+                isElectric: true,
+                splitElectricOnHit: true,
+                aoeRadius: 72,
+                splashDamage: 18 * dmgMult,
+              }),
+            );
+            soundEngine.playZap();
+          }
+          return;
+        }
+        // #194 Hiedra Látigo: fast 2.5-tile melee whip with slight knockback
+        if (p.id === 'whip_ivy') {
+          p.attackTimer -= dt * rate;
+          if (p.attackTimer <= 0) {
+            const targets = sim.zombies
+              .filter(
+                (z) =>
+                  !z.isDead &&
+                  !z.hypnotized &&
+                  z.row === r &&
+                  !z.underground &&
+                  z.x >= px.x - 20 &&
+                  z.x <= px.x + 2.55 * CELL_W,
+              )
+              .sort((a, b) => a.x - b.x)
+              .slice(0, 3);
+            if (targets.length > 0) {
+              p.attackTimer = 0.9;
+              p.attackAnimTimer = 0.26;
+              for (const tz of targets) {
+                const rm = rollMeleeOpts({ ignoreShield: true });
+                damageZombie(sim, tz, 36 * dmgMult * rm.mult, rm.opts);
+                const wsZ = tz.customWorkshopId ? getWorkshopZombie(tz.customWorkshopId) : undefined;
+                if (!wsZ?.immunities.knockbackImmune) {
+                  tz.x = Math.min(CANVAS_W - 20, tz.x + 0.28 * CELL_W);
+                }
+              }
+              soundEngine.playHit();
+            }
+          }
+          return;
+        }
+        // #195 Lavanda: 3-lane piercing aromatic bursts ignoring frontal shields
+        if (p.id === 'lavender') {
+          p.attackTimer -= dt * rate;
+          if (p.attackTimer <= 0) {
+            const hasTarget = sim.zombies.some(
+              (z) => !z.isDead && !z.hypnotized && Math.abs(z.row - r) <= 1 && z.x >= px.x - 15 && !z.underground,
+            );
+            if (hasTarget) {
+              p.attackTimer = 1.5;
+              p.attackAnimTimer = 0.28;
+              for (const dr of [-1, 0, 1]) {
+                const tr = r + dr;
+                if (tr < 0 || tr >= rows) continue;
+                const ty = simGridToPixel(sim, tr, c).y - 6;
+                sim.projectiles.push(
+                  makeProj(sim, 'lavender_burst', tr, px.x + 22, ty, 520, 0, 34 * dmgMult, {
+                    piercing: true,
+                    pierceLeft: 99,
+                    ignoreShield: true,
+                  }),
+                );
+              }
+              soundEngine.playShoot();
+            }
+          }
+          return;
+        }
+}
+
+const ULTIMATE_DRAGON_POOL: DragonElement[] = ['fire', 'ice', 'electric', 'poison', 'laser', 'wind'];
+
+function pickThreeUniqueDragonElements(): [DragonElement, DragonElement, DragonElement] {
+  const pool = [...ULTIMATE_DRAGON_POOL];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = pool[i];
+    pool[i] = pool[j];
+    pool[j] = tmp;
+  }
+  return [pool[0], pool[1], pool[2]];
+}
+
+function fireUltimateDragonElement(
+  sim: GameSimulationState,
+  targetRow: number,
+  col: number,
+  originX: number,
+  element: DragonElement,
+  isPlantFood: boolean,
+  dmgMult: number,
+): void {
+  const laneY = simGridToPixel(sim, targetRow, col).y;
+  const maxRange = isPlantFood ? CANVAS_W : originX + (element === 'laser' ? 4.5 : 2.9) * CELL_W;
+  const targets = sim.zombies.filter(
+    (z) => !z.isDead && !z.hypnotized && z.row === targetRow && z.x >= originX - 15 && z.x <= maxRange,
+  );
+
+  if (element === 'fire') {
+    const dmg = (isPlantFood ? 550 : 45) * dmgMult;
+    for (const z of targets) {
+      damageZombie(sim, z, dmg, { isFire: true, ignoreShield: true });
+      z.burnTimer = Math.max(z.burnTimer ?? 0, isPlantFood ? 4.5 : 3.0);
+      z.burnDps = Math.max(z.burnDps ?? 0, isPlantFood ? 28 : 15);
+    }
+    sim.fumeClouds.push({ kind: 'fire', x: originX + 115, y: laneY, radius: isPlantFood ? 220 : 120, life: 0.36, maxLife: 0.36 });
+    if (isPlantFood) {
+      for (let cc = col + 1; cc < Math.min(COLS, col + 4); cc++) {
+        if (!sim.grid[targetRow][cc].hazard) {
+          sim.grid[targetRow][cc].hazard = { kind: 'ember_patch', hp: 999, maxHp: 999, timer: 5.0 };
+        }
+      }
+      soundEngine.playExplosion();
+    }
+  } else if (element === 'ice') {
+    const dmg = (isPlantFood ? 420 : 42) * dmgMult;
+    for (const z of targets) {
+      damageZombie(sim, z, dmg, { isIce: true, ignoreShield: true });
+      if (z.ccImmunityTimer <= 0 && z.id !== 'zomboni' && z.id !== 'garg_frost') {
+        z.slowAmount = Math.max(z.slowAmount, isPlantFood ? 0.6 : 0.45);
+        z.slowTimer = Math.max(z.slowTimer, isPlantFood ? 6.0 : 3.5);
+        if (isPlantFood) {
+          z.freezeTimer = Math.max(z.freezeTimer, 3.5);
+          z.isFrozenIceBlock = true;
+        }
+      }
+    }
+    spawnParticles(sim, originX + 95, laneY, '#7dd3fc', isPlantFood ? 18 : 9, 110);
+  } else if (element === 'electric') {
+    const dmg = (isPlantFood ? 520 : 45) * dmgMult;
+    for (const z of targets) {
+      damageZombie(sim, z, dmg, { isElectric: true, ignoreShield: true });
+      if (z.ccImmunityTimer <= 0) z.stunTimer = Math.max(z.stunTimer, isPlantFood ? 2.0 : 0.45);
+    }
+    sim.lightningArcs.push({
+      points: [
+        { x: originX + 18, y: laneY - 8 },
+        { x: Math.min(CANVAS_W - 20, originX + (isPlantFood ? 5.5 : 2.6) * CELL_W), y: laneY - 8 },
+      ],
+      color: '#38bdf8',
+      life: 0.25,
+      maxLife: 0.25,
+    });
+    soundEngine.playZap();
+  } else if (element === 'poison') {
+    const dmg = (isPlantFood ? 360 : 38) * dmgMult;
+    for (const z of targets) {
+      damageZombie(sim, z, dmg, { ignoreArmor: true, ignoreShield: true });
+      z.poisonStacks = Math.min(3, z.poisonStacks + (isPlantFood ? 3 : 1));
+      z.poisonTimer = Math.max(z.poisonTimer, isPlantFood ? 6.0 : 4.0);
+    }
+    sim.fumeClouds.push({ kind: 'spore_toxic', x: originX + 115, y: laneY, radius: isPlantFood ? 200 : 115, life: 0.36, maxLife: 0.36 });
+    if (isPlantFood) {
+      for (let cc = col + 1; cc < Math.min(COLS, col + 4); cc++) {
+        if (!sim.grid[targetRow][cc].hazard) {
+          sim.grid[targetRow][cc].hazard = { kind: 'acid_pool', hp: 999, maxHp: 999, timer: 6.0 };
+        }
+      }
+    }
+  } else if (element === 'laser') {
+    const dmg = (isPlantFood ? 620 : 52) * dmgMult;
+    for (const z of targets) {
+      damageZombie(sim, z, dmg, { ignoreArmor: true, ignoreShield: true });
+    }
+    sim.fumeClouds.push({
+      kind: 'laser_beam',
+      x: originX + 20,
+      y: laneY - 8,
+      radius: isPlantFood ? CANVAS_W - originX : 4.4 * CELL_W,
+      height: isPlantFood ? 24 : 14,
+      life: 0.24,
+      maxLife: 0.24,
+    });
+  } else {
+    // 'wind'
+    const dmg = (isPlantFood ? 320 : 35) * dmgMult;
+    for (const z of targets) {
+      damageZombie(sim, z, dmg, { ignoreShield: true });
+      if (isAirborneZombie(z)) {
+        z.paragliding = false;
+        z.airborneTimer = 0;
+        z.yOffset = 0;
+      }
+      const wsZ = z.customWorkshopId ? getWorkshopZombie(z.customWorkshopId) : undefined;
+      if (!wsZ?.immunities.knockbackImmune) {
+        z.x = Math.min(CANVAS_W - 20, z.x + (isPlantFood ? 2.4 : 0.7) * CELL_W);
+      }
+    }
+    sim.fumeClouds.push({ kind: 'dragon_wind', x: originX + 125, y: laneY, radius: isPlantFood ? 230 : 130, life: 0.34, maxLife: 0.34 });
+  }
 }
 
 function hasVisibleTargetInLane(sim: GameSimulationState, row: number, fromX: number): boolean {
@@ -9207,7 +9753,7 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
       const gCell = simPixelToGrid(sim, pr.x, pr.y);
       const targetPlant = gCell ? getPlantAt(sim, gCell.row, gCell.col) : null;
       if (gCell && targetPlant && !pr.hitUids.includes(targetPlant.uid)) {
-        if (targetPlant.id === 'mantis_orchid' && targetPlant.hidden) {
+        if (targetPlant.id === 'ghost_pepper' || (targetPlant.id === 'mantis_orchid' && targetPlant.hidden)) {
           continue;
         }
         if (
@@ -9508,7 +10054,9 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
       const agaveMult = pr.bounceChainDiagonal && pr.bounceCount ? 1 + pr.bounceCount * 0.25 : 1.0;
 
       damageZombie(sim, target, (pr.damage + bonusDmg) * agaveMult, {
+        ignoreArmor: Boolean(pr.ignoreArmor),
         ignoreShield:
+          Boolean(pr.ignoreShield) ||
           pr.kind === 'sonic_ring' ||
           Boolean(pr.isLobbed) ||
           Boolean(pr.boomerangReturning) ||
@@ -9597,6 +10145,10 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
           target.slowAmount = Math.max(target.slowAmount, 0.3);
           target.slowTimer = Math.max(target.slowTimer, 2.5);
         }
+      }
+
+      if (pr.corrodesArmor) {
+        target.acidCorrodeTimer = Math.max(target.acidCorrodeTimer ?? 0, 5.0);
       }
 
       if (pr.appliesCustomPoisonDps && pr.appliesCustomPoisonDps > 0 && pr.appliesCustomPoisonSec && pr.appliesCustomPoisonSec > 0 && !wsTarget?.immunities.poisonImmune) {
@@ -9726,6 +10278,29 @@ function stepProjectiles(sim: GameSimulationState, dt: number): void {
             }
           }
         }
+      }
+      if (pr.splitElectricOnHit) {
+        const splitDmg = Math.max(10, Math.round(pr.damage * 0.55));
+        for (const vy of [-150, 150]) {
+          sim.projectiles.push(
+            makeProj(sim, 'electric_thorn', target.row, pr.x, pr.y, 350, vy, splitDmg, {
+              isElectric: true,
+              aoeRadius: 48,
+              splashDamage: Math.round(splitDmg * 0.6),
+              hitUids: [target.uid],
+              maxX: Math.min(CANVAS_W - 20, pr.x + 1.35 * CELL_W),
+            }),
+          );
+        }
+        sim.lightningArcs.push({
+          points: [
+            { x: pr.x, y: pr.y },
+            { x: pr.x + 28, y: pr.y - 26 },
+          ],
+          color: '#38bdf8',
+          life: 0.16,
+          maxLife: 0.16,
+        });
       }
       if (pr.kind === 'pineapple') {
         const dirs: Array<[number, number]> = [
@@ -9864,6 +10439,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
     if ((z.inkedTimer ?? 0) > 0) z.inkedTimer = Math.max(0, (z.inkedTimer ?? 0) - dt);
     if ((z.tearBlindTimer ?? 0) > 0) z.tearBlindTimer = Math.max(0, (z.tearBlindTimer ?? 0) - dt);
     if ((z.mistSlowTimer ?? 0) > 0) z.mistSlowTimer = Math.max(0, (z.mistSlowTimer ?? 0) - dt);
+    if ((z.acidCorrodeTimer ?? 0) > 0) z.acidCorrodeTimer = Math.max(0, (z.acidCorrodeTimer ?? 0) - dt);
     if ((z.sapTimer ?? 0) > 0) {
       z.sapTimer = Math.max(0, (z.sapTimer ?? 0) - dt);
       if (z.sapTimer <= 0) z.sapStacks = 0;
@@ -10726,7 +11302,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
       let bestDist = Infinity;
       for (let cc = COLS - 1; cc >= 0; cc--) {
         const cand = getPlantAt(sim, z.row, cc);
-        if (!cand || cand.hidden || cand.rushing || cand.foldedTimer > 0) continue;
+        if (!cand || cand.id === 'ghost_pepper' || cand.hidden || cand.rushing || cand.foldedTimer > 0) continue;
         const candX = simGridToPixel(sim, cand.row, cand.col).x;
         const dist = z.x - candX;
         if (dist >= -18 && dist <= gargRangePx && dist < bestDist) {
@@ -10754,6 +11330,7 @@ function stepZombies(sim: GameSimulationState, dt: number): void {
     const canInteractPlant =
       blockingPlant &&
       blockingDef &&
+      blockingPlant.id !== 'ghost_pepper' &&
       !blockingPlant.hidden &&
       !blockingPlant.rushing &&
       !(blockingPlant.id === 'spiky_pinecone' && blockingPlant.rolling) &&

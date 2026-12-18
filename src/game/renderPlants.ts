@@ -222,6 +222,17 @@ export const PLANT_PALETTE: Record<PlantId, [string, string, string]> = {
   acid_pitcher_plant: ['#a3e635', '#881337', '#bef264'],
   goo_nut: ['#a855f7', '#581c87', '#d8b4fe'],
   goo_dragon_mouth: ['#c026d3', '#4a044e', '#a3e635'],
+  // Grupo 11 — 10 Nuevas Plantas de la Tienda Crazy Dave
+  parsley: ['#16a34a', '#14532d', '#4ade80'],
+  cilantro: ['#22c55e', '#15803d', '#bef264'],
+  ultimate_snapdragon: ['#f97316', '#312e81', '#38bdf8'],
+  acid_pineapple: ['#a3e635', '#3f6212', '#fef08a'],
+  gloomy_orchid: ['#7e22ce', '#3b0764', '#e879f9'],
+  golden_tomato: ['#facc15', '#b45309', '#fef08a'],
+  ghost_pepper: ['#38bdf8', '#4c1d95', '#a5f3fc'],
+  electric_rose: ['#e11d48', '#881337', '#fef08a'],
+  whip_ivy: ['#10b981', '#064e3b', '#86efac'],
+  lavender: ['#a855f7', '#581c87', '#e9d5ff'],
 };
 
 function drawCactusColumnRibbed(
@@ -2393,6 +2404,241 @@ export function drawPlantSprite(
     drawDragonHead(ctx, hx, hy, s, '#9333ea', '#c026d3', '#d8b4fe', '#a3e635', '#3b0764', isBlinking, attack);
     // Dripping acid-green botanical sap drop from fang
     drawPointedPetal(ctx, hx + s * 0.36, hy + s * 0.06, Math.PI, s * 0.16, s * 0.055, '#a3e635', '#365314', '#ecfccb', 1.2);
+  } else if (plantId === 'parsley') {
+    const isFury = (opts.hpRatio ?? 1) < 0.5;
+    const slash = attack * 0.85;
+    const jitter = isFury ? Math.sin(opts.time * 28) * s * 0.04 : 0;
+    if (isFury) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(239,68,68,0.65)';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, s * 0.56, s * 0.44, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    drawBezierLeafBase(ctx, s, isFury ? '#15803d' : '#14532d', '#052e16');
+    // Dense curled parsley foliage crown
+    const tufts = [
+      [-0.24, -0.06, '#15803d'],
+      [0.24, -0.06, '#15803d'],
+      [-0.14, -0.22, '#22c55e'],
+      [0.14, -0.22, '#22c55e'],
+      [0, -0.1, '#16a34a'],
+    ] as const;
+    for (const [fx, fy, col] of tufts) {
+      drawShadedCircle(ctx, fx * s + jitter, fy * s, s * 0.2, col, '#052e16', 1.7);
+    }
+    // Dual forward & backward cutting leaf blades
+    drawPointedPetal(ctx, -s * 0.22 + jitter, -s * 0.06, -Math.PI * 0.55 - slash, s * 0.42, s * 0.11, isFury ? '#fb923c' : '#4ade80', '#14532d', '#dcfce7', 1.6);
+    drawPointedPetal(ctx, s * 0.22 + jitter, -s * 0.06, Math.PI * 0.55 + slash, s * 0.42, s * 0.11, isFury ? '#fb923c' : '#4ade80', '#14532d', '#dcfce7', 1.6);
+    drawArticulatedEyes(
+      ctx,
+      -s * 0.09 + jitter,
+      s * 0.09 + jitter,
+      -s * 0.08,
+      s * 0.056,
+      true,
+      isFury,
+      0.22,
+      isBlinking,
+      isFury ? '#ef4444' : '#0f172a',
+    );
+  } else if (plantId === 'cilantro') {
+    drawBezierLeafBase(ctx, s, '#16a34a', '#14532d');
+    const hx = sway * 0.55 - attack * s * 0.07;
+    const hy = -s * 0.1;
+    drawSwayingStem(ctx, s, sway, '#15803d', hx, hy);
+    // Razor-edged flat cilantro leaves fanned diagonally
+    const blades = [
+      [-0.7, s * 0.44, '#15803d'],
+      [-0.28, s * 0.48, '#22c55e'],
+      [0.2, s * 0.48, '#4ade80'],
+      [0.65, s * 0.42, '#bef264'],
+    ] as const;
+    for (const [ang, len, col] of blades) {
+      drawPointedPetal(ctx, hx, hy + s * 0.04, ang, len, s * 0.13, col, '#14532d', '#ecfccb', 1.6);
+    }
+    drawShadedCircle(ctx, hx, hy + s * 0.02, s * 0.19, '#22c55e', '#14532d', 1.8);
+    drawArticulatedEyes(ctx, hx - s * 0.08, hx + s * 0.08, hy, s * 0.052, true, false, 0.25, isBlinking);
+  } else if (plantId === 'ultimate_snapdragon') {
+    const elemColors: Record<string, [string, string, string]> = {
+      fire: ['#ef4444', '#f97316', '#fde047'],
+      ice: ['#0284c7', '#38bdf8', '#e0f2fe'],
+      electric: ['#eab308', '#fef08a', '#38bdf8'],
+      poison: ['#9333ea', '#c026d3', '#a3e635'],
+      laser: ['#db2777', '#f472b6', '#fef08a'],
+      wind: ['#059669', '#34d399', '#d1fae5'],
+    };
+    const lanes = opts.ultimateDragonLanes ?? ['fire', 'ice', 'electric'];
+    const [topC, midC, botC] = [
+      elemColors[lanes[0] ?? 'fire'] ?? elemColors.fire,
+      elemColors[lanes[1] ?? 'ice'] ?? elemColors.ice,
+      elemColors[lanes[2] ?? 'electric'] ?? elemColors.electric,
+    ];
+    drawBezierLeafBase(ctx, s, midC[0], '#1e1b4b');
+    const hx = sway * 0.42;
+    const hy = -s * 0.12;
+    drawSwayingStem(ctx, s, sway * 0.7, '#312e81', hx, hy);
+    // Flanking top & bottom elemental dragon heads/crests (matching lane 0 & lane 2 elements)
+    drawDragonHead(ctx, hx - s * 0.16, hy - s * 0.34, s * 0.62, topC[0], topC[1], topC[2], '#ffffff', '#1e1b4b', isBlinking, attack);
+    drawDragonHead(ctx, hx - s * 0.14, hy + s * 0.22, s * 0.62, botC[0], botC[1], botC[2], '#ffffff', '#1e1b4b', isBlinking, attack);
+    // Dominant central dragon head (matching lane 1 element)
+    drawDragonHead(ctx, hx + s * 0.04, hy - s * 0.06, s * 0.92, midC[0], midC[1], midC[2], '#ffffff', '#0f172a', isBlinking, attack);
+  } else if (plantId === 'acid_pineapple') {
+    drawContactShadow(ctx, 0, s * 0.44, s * 0.38, s * 0.12);
+    // Spiky chartreuse pineapple crown leaves
+    for (const [ang, len, col] of [
+      [-0.55, s * 0.36, '#65a30d'],
+      [-0.2, s * 0.44, '#84cc16'],
+      [0.2, s * 0.44, '#a3e635'],
+      [0.55, s * 0.36, '#65a30d'],
+    ] as const) {
+      drawPointedPetal(ctx, 0, -s * 0.2, ang, len, s * 0.09, col, '#365314', '#ecfccb', 1.5);
+    }
+    drawRibbedFruitBody(ctx, 0, s * 0.06, s * 0.33, s * 0.34, '#a3e635', '#365314', 5, '#bef264');
+    // Bubbling acid droplets
+    for (let k = 0; k < 3; k++) {
+      const bx = Math.sin(opts.time * 2.5 + k * 2.1) * s * 0.36;
+      const by = -s * 0.1 + Math.cos(opts.time * 3 + k * 1.9) * s * 0.22;
+      drawShadedCircle(ctx, bx, by, s * 0.055, '#bef264', '#3f6212', 1.1, false);
+    }
+    drawArticulatedEyes(ctx, -s * 0.1, s * 0.1, s * 0.02, s * 0.056, true, false, 0.22, isBlinking, '#3f6212');
+  } else if (plantId === 'gloomy_orchid') {
+    drawBezierLeafBase(ctx, s, '#4c1d95', '#1e1b4b');
+    const hx = sway * 0.6;
+    const hy = -s * 0.16;
+    drawSwayingStem(ctx, s, sway, '#581c87', hx, hy);
+    for (let i = 0; i < 5; i++) {
+      const a = (Math.PI * 2 * i) / 5 - Math.PI / 2;
+      drawPointedPetal(
+        ctx,
+        hx + Math.cos(a) * s * 0.08,
+        hy + Math.sin(a) * s * 0.08,
+        a + Math.PI / 2,
+        s * 0.37,
+        s * 0.15,
+        i % 2 === 0 ? '#7e22ce' : '#6b21a8',
+        '#2e1065',
+        '#e879f9',
+        1.7,
+      );
+    }
+    drawRibbedFruitBody(ctx, hx, hy + s * 0.05, s * 0.18, s * 0.15, '#d946ef', '#4a044e', 2);
+    drawArticulatedEyes(ctx, hx - s * 0.08, hx + s * 0.08, hy - s * 0.04, s * 0.052, false, false, 0.2, isBlinking);
+  } else if (plantId === 'golden_tomato') {
+    drawContactShadow(ctx, 0, s * 0.44, s * 0.4, s * 0.12);
+    // Radiant golden aura pulse
+    ctx.save();
+    ctx.fillStyle = 'rgba(250,204,21,0.18)';
+    ctx.beginPath();
+    ctx.arc(0, 0, s * (0.5 + Math.sin(opts.time * 3) * 0.04), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    drawRibbedFruitBody(ctx, 0, s * 0.05, s * 0.38, s * 0.34, '#facc15', '#92400e', 5, '#fde047');
+    // Star calyx leaf cap on top
+    for (const ang of [-0.9, -0.3, 0.3, 0.9]) {
+      drawPointedPetal(ctx, 0, -s * 0.24, ang, s * 0.24, s * 0.08, '#22c55e', '#14532d', '#86efac', 1.4);
+    }
+    drawArticulatedEyes(ctx, -s * 0.11, s * 0.11, s * 0.02, s * 0.056, false, false, 0.18, isBlinking);
+  } else if (plantId === 'ghost_pepper') {
+    ctx.save();
+    ctx.globalAlpha *= 0.82;
+    const hover = Math.sin(opts.time * 4.2 + cx * 0.05) * s * 0.08;
+    // Spectral fire aura ring
+    ctx.strokeStyle = 'rgba(103,232,249,0.55)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(0, s * 0.05 + hover, s * 0.42, s * 0.34, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    // Ethereal curved chili body with ghostly tail
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.12, -s * 0.32 + hover);
+    ctx.bezierCurveTo(s * 0.32, -s * 0.34 + hover, s * 0.38, s * 0.15 + hover, 0, s * 0.42 + hover);
+    ctx.bezierCurveTo(-s * 0.26, s * 0.2 + hover, -s * 0.3, -s * 0.18 + hover, -s * 0.12, -s * 0.32 + hover);
+    ctx.closePath();
+    ctx.fillStyle = makeRadialShade(ctx, 0, hover, s * 0.4, '#38bdf8');
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#312e81';
+    ctx.stroke();
+    // Spectral green calyx stem
+    drawPointedPetal(ctx, -s * 0.04, -s * 0.3 + hover, -0.35, s * 0.2, s * 0.07, '#67e8f9', '#1e1b4b', '#ffffff', 1.4);
+    drawArticulatedEyes(ctx, -s * 0.08, s * 0.1, -s * 0.08 + hover, s * 0.054, true, false, 0.22, isBlinking, '#e0f2fe');
+    ctx.restore();
+  } else if (plantId === 'electric_rose') {
+    drawBezierLeafBase(ctx, s, '#16a34a', '#14532d');
+    const hx = sway * 0.55;
+    const hy = -s * 0.15;
+    drawSwayingStem(ctx, s, sway, '#15803d', hx, hy);
+    // Thorns + crackling electric arcs
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 1.9;
+    ctx.beginPath();
+    ctx.moveTo(hx - s * 0.36, hy - s * 0.18);
+    ctx.lineTo(hx - s * 0.46, hy - s * 0.32);
+    ctx.moveTo(hx + s * 0.36, hy - s * 0.12);
+    ctx.lineTo(hx + s * 0.5, hy - s * 0.24);
+    ctx.stroke();
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI * 2 * i) / 6;
+      drawPointedPetal(
+        ctx,
+        hx + Math.cos(a) * s * 0.06,
+        hy + Math.sin(a) * s * 0.06,
+        a + Math.PI / 2,
+        s * 0.35,
+        s * 0.15,
+        i % 2 === 0 ? '#e11d48' : '#f43f5e',
+        '#4c0519',
+        '#fef08a',
+        1.7,
+      );
+    }
+    drawShadedCircle(ctx, hx, hy, s * 0.2, '#be123c', '#4c0519', 2);
+    drawArticulatedEyes(ctx, hx - s * 0.075, hx + s * 0.075, hy - s * 0.02, s * 0.052, true, false, 0.22, isBlinking, '#38bdf8');
+  } else if (plantId === 'whip_ivy') {
+    drawBezierLeafBase(ctx, s, '#059669', '#064e3b');
+    const lashReach = s * (0.48 + attack * 0.45);
+    // Coiled ivy body
+    drawRibbedFruitBody(ctx, -s * 0.05, s * 0.06, s * 0.28, s * 0.28, '#10b981', '#064e3b', 4);
+    // Extended green whipping tendril + leaf tip
+    ctx.strokeStyle = '#064e3b';
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.moveTo(s * 0.08, s * 0.02);
+    ctx.quadraticCurveTo(s * 0.28, -s * 0.24 + attack * 0.1 * s, lashReach, -s * 0.08);
+    ctx.stroke();
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    drawPointedPetal(ctx, lashReach, -s * 0.08, Math.PI * 0.48, s * 0.24, s * 0.09, '#86efac', '#064e3b', '#ffffff', 1.4);
+    drawArticulatedEyes(ctx, -s * 0.13, s * 0.04, -s * 0.02, s * 0.052, true, false, 0.25, isBlinking);
+  } else if (plantId === 'lavender') {
+    drawBezierLeafBase(ctx, s, '#15803d', '#052e16');
+    // Triple swaying fragrant purple lavender stalks
+    for (const [ox, hScale] of [
+      [-0.2, 0.85],
+      [0.2, 0.85],
+      [0, 1.0],
+    ] as const) {
+      const tipX = ox * s + sway * (0.7 + ox * 0.4);
+      const tipY = -s * 0.36 * hScale;
+      ctx.strokeStyle = '#15803d';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(ox * s * 0.4, s * 0.34);
+      ctx.quadraticCurveTo(ox * s * 0.7, s * 0.05, tipX, tipY);
+      ctx.stroke();
+      for (let tier = 0; tier < 4; tier++) {
+        const t = tier * 0.22;
+        const fx = ox * s * 0.4 + (tipX - ox * s * 0.4) * (0.45 + t * 0.55);
+        const fy = s * 0.34 + (tipY - s * 0.34) * (0.45 + t * 0.55);
+        drawShadedCircle(ctx, fx - s * 0.05, fy, s * 0.07, '#a855f7', '#4c1d95', 1.2);
+        drawShadedCircle(ctx, fx + s * 0.05, fy, s * 0.07, '#c084fc', '#4c1d95', 1.2);
+      }
+    }
+    drawArticulatedEyes(ctx, -s * 0.08 + sway * 0.4, s * 0.08 + sway * 0.4, -s * 0.02, s * 0.05, false, false, 0.2, isBlinking);
   } else {
     // Rich archetype diversity for all remaining botanical/tactical plants (bells, pitcher traps, pinwheels, thistles, cupped chalices & multi-layered pointed flowers)
     const hx = sway * 0.6;

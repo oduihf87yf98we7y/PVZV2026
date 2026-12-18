@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Almanac } from './components/Almanac';
+import { ChristmasGiftModal } from './components/ChristmasGiftModal';
 import { CrazyDaveShopView } from './components/CrazyDaveShopView';
 import { DailyStreakModal } from './components/DailyStreakModal';
 import { Day7PlantChoiceModal } from './components/Day7PlantChoiceModal';
 import { GameBoard, VictoryOutcome } from './components/GameBoard';
 import { IntroSplash } from './components/IntroSplash';
-import { MobileQRModal } from './components/MobileQRModal';
 import { PlantUnlockModal } from './components/PlantUnlockModal';
 import { PWAInstallGuideModal } from './components/PWAInstallGuideModal';
-import { SaveBackupModal } from './components/SaveBackupModal';
 import { SeedSelect } from './components/SeedSelect';
 import { SettingsModal } from './components/SettingsModal';
 import { TitleScreen } from './components/TitleScreen';
@@ -20,15 +19,18 @@ import { soundEngine } from './game/audio';
 import { I18nProvider } from './game/i18n';
 import { useOnlineStatus, usePWAInstall } from './game/pwa';
 import { AppSettings, loadSettings, saveSettings } from './game/settings';
+import { getMostExpensiveShopPlantPrice } from './game/shopData';
 import {
   DEFAULT_SAVE,
   applyLevelVictoryToSave,
+  claimChristmasGift,
   claimDailyStreakReward,
   getDailyStreakStatus,
   getEffectiveMaxSlots,
   getEffectiveUnlockedPlants,
   getEffectiveUnlockedWorlds,
   getStarterSunBonus,
+  hasClaimedChristmasGift,
   hasGoldenShovel,
   loadAndMigrateSave,
   markTutorialCompleted,
@@ -84,8 +86,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showDailyStreak, setShowDailyStreak] = useState(false);
   const [showDay7PlantChoice, setShowDay7PlantChoice] = useState(false);
-  const [showMobileQr, setShowMobileQr] = useState(false);
-  const [showSaveBackup, setShowSaveBackup] = useState(false);
+  const [christmasClaimed, setChristmasClaimed] = useState<boolean>(() => hasClaimedChristmasGift());
   const [unlockedPlantShowcase, setUnlockedPlantShowcase] = useState<PlantId | null>(null);
   const pendingVictoryPlantRef = useRef<PlantId | null>(null);
 
@@ -354,8 +355,6 @@ export default function App() {
           showPwaBanner={pwa.showBanner}
           onInstallApp={pwa.triggerInstall}
           onDismissPwaBanner={pwa.dismissBanner}
-          onOpenMobileQr={() => setShowMobileQr(true)}
-          onOpenSaveBackup={() => setShowSaveBackup(true)}
           onToggleMute={handleToggleMute}
           onPlayCampaign={() => setScreen('map')}
           onOpenWorldMap={() => setScreen('map')}
@@ -538,19 +537,17 @@ export default function App() {
         onClose={pwa.closeInstallGuide}
       />
 
-      <MobileQRModal
-        visible={showMobileQr}
-        onClose={() => setShowMobileQr(false)}
-      />
-
-      <SaveBackupModal
-        visible={showSaveBackup}
-        save={save}
-        isStandalone={pwa.isStandalone}
-        canPromptInstall={pwa.canPromptInstall}
-        onInstallApp={pwa.triggerInstall}
-        onImportSave={(nextSave) => setSave(nextSave)}
-        onClose={() => setShowSaveBackup(false)}
+      <ChristmasGiftModal
+        visible={!showIntro && !christmasClaimed}
+        amount={getMostExpensiveShopPlantPrice()}
+        onClaim={() => {
+          const res = claimChristmasGift(save);
+          if (res.claimed) {
+            setSave(res.nextSave);
+            soundEngine.playKeyUnlock();
+          }
+          setChristmasClaimed(true);
+        }}
       />
     </I18nProvider>
   );

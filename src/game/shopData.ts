@@ -86,6 +86,16 @@ export const SHOP_PLANT_IDS: ShopPlantId[] = [
   'acid_pitcher_plant',
   'goo_nut',
   'goo_dragon_mouth',
+  'parsley',
+  'cilantro',
+  'ultimate_snapdragon',
+  'acid_pineapple',
+  'gloomy_orchid',
+  'golden_tomato',
+  'ghost_pepper',
+  'electric_rose',
+  'whip_ivy',
+  'lavender',
 ];
 
 export const SHOP_UPGRADE_IDS: ShopUpgradeId[] = [
@@ -160,6 +170,16 @@ const PLANT_QUOTES: Record<ShopPlantId, string> = {
   acid_pitcher_plant: '¡Charcos digestivos en el suelo que derriten puertas metálicas y escudos espejo!',
   goo_nut: '¡4,000 de resistencia con sabor a goma tóxica! Quien la muerde se envenena al momento.',
   goo_dragon_mouth: '¡Aliento viscoso 3x2 que derrite armaduras desde adentro y frena a toda la fila!',
+  parsley: '¡La joya de mi furgoneta! Golpea delante y detrás ultra rápido, ¡y si lo lastiman entra en Furia total!',
+  cilantro: '¡Ráfagas de hojas afiladas que atraviesan tres zombis de golpe sin que las armaduras sirvan de nada!',
+  ultimate_snapdragon: '¡Tres cabezas de dragón con poderes sorpresa distintos en cada carril! ¡Nunca repite elemento!',
+  acid_pineapple: '¡Jugo cítrico corrosivo! Ablanda a los zombis para que todas tus plantas hagan un 30% más de daño!',
+  gloomy_orchid: '¡Esporas moradas directas y confiables que frenan cualquier fila desde el primer disparo!',
+  golden_tomato: '¡Soles frescos y jugo dorado que cura a tu defensa delantera al mismo tiempo! ¡Dos por uno!',
+  ghost_pepper: '¡Es un fantasma picante! Los zombis la atraviesan sin poder morderla mientras se queman sin parar.',
+  electric_rose: '¡Espinas con alto voltaje que saltan en chispas a los zombis vecinos! ¡Bzzzz!',
+  whip_ivy: '¡Látigo botánico de largo alcance que azota y empuja hacia atrás antes de que se acerquen!',
+  lavender: '¡Aroma morado perforante en tres carriles a la vez que ignora todos los escudos frontales!',
 };
 
 export const SHOP_UPGRADES: Record<ShopUpgradeId, ShopCatalogItem> = {
@@ -232,3 +252,13 @@ export const DAILY_STREAK_REWARDS: DailyRewardTier[] = [
   { day: 6, coins: 350, universalKey: 0, label: '+350 monedas' },
   { day: 7, coins: 500, universalKey: 1, label: '+500 monedas + 1 Llave + Planta Racha Día 7' },
 ];
+
+export function getMostExpensiveShopPlantPrice(): number {
+  let maxPrice = 0;
+  for (const item of SHOP_CATALOG) {
+    if (item.kind === 'plant' && item.price > maxPrice) {
+      maxPrice = item.price;
+    }
+  }
+  return maxPrice;
+}

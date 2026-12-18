@@ -304,6 +304,7 @@ export function PlantMiniArena({ plantId, compact = false }: PlantMiniArenaProps
                 eclipsePhase: p.eclipsePhase,
                 avocadoStage: p.avocadoStage,
                 chomping: (p.chomperChewTimer ?? 0) > 0,
+                ultimateDragonLanes: p.ultimateDragonLanes,
               });
             }
             if (cell.outer) {

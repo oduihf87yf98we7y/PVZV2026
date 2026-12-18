@@ -546,6 +546,7 @@ export function renderGameScene(
           chomping: (p.chomperChewTimer ?? 0) > 0,
           permanentEmpowered: p.permanentEmpowered,
           eclipsePhase: p.eclipsePhase,
+          ultimateDragonLanes: p.ultimateDragonLanes,
           plantCol: c,
           cottonShieldRatio: (p.maxCottonShieldHp ?? 0) > 0 ? (p.cottonShieldHp ?? 0) / Math.max(1, p.maxCottonShieldHp ?? 1) : 0,
         }, quality);
@@ -658,6 +659,24 @@ export function renderGameScene(
       ctx.stroke();
     }
 
+    if ((z.acidCorrodeTimer ?? 0) > 0 && !z.isDead) {
+      ctx.save();
+      ctx.strokeStyle = '#a3e635';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.ellipse(z.x, zy - 6 * z.scale, 22 * z.scale, 30 * z.scale, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#bef264';
+      for (let d = 0; d < 3; d++) {
+        const dx = z.x + Math.sin(sim.battleTime * 5 + d * 2.1) * 14 * z.scale;
+        const dy = zy + ((sim.battleTime * 28 + d * 17) % 24) - 18;
+        ctx.beginPath();
+        ctx.arc(dx, dy, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     if (z.dropsPlantFood && !z.isDead) {
       drawPointedPetal(ctx, z.x, zy - 50 * z.scale, 0.35, 16, 7, '#4ade80', '#14532d', '#bbf7d0', 1.6);
     }
@@ -724,8 +743,14 @@ export function renderBattleEffects(
           pr.kind === 'bramble_seed' ||
           pr.kind === 'splinter_bamboo'
         ? '#22c55e'
-        : pr.kind === 'acid_glob'
-        ? '#84cc16'
+        : pr.kind === 'acid_glob' || pr.kind === 'acid_slice'
+        ? '#a3e635'
+        : pr.kind === 'cilantro_leaf'
+        ? '#22c55e'
+        : pr.kind === 'orchid_spore' || pr.kind === 'lavender_burst'
+        ? '#c084fc'
+        : pr.kind === 'electric_thorn'
+        ? '#facc15'
         : pr.kind === 'star' || pr.kind === 'kernel' || pr.kind === 'butter' || pr.kind === 'gladiator_net' || pr.kind === 'popcorn' || pr.kind === 'sap_pea' || pr.kind === 'sap_cone'
         ? '#fde047'
         : pr.kind === 'ember' ||
@@ -801,7 +826,7 @@ export function renderBattleEffects(
       continue;
     }
 
-    if (pr.kind === 'boomerang' || pr.kind === 'artichoke_leaf' || pr.kind === 'agave_boomerang') {
+    if (pr.kind === 'boomerang' || pr.kind === 'artichoke_leaf' || pr.kind === 'agave_boomerang' || pr.kind === 'cilantro_leaf') {
       ctx.save();
       ctx.translate(pr.x, pr.y);
       ctx.scale(pScale, pScale);
@@ -817,7 +842,7 @@ export function renderBattleEffects(
       ctx.strokeStyle = darkenHex(col, 0.38);
       ctx.stroke();
       ctx.restore();
-    } else if (pr.kind === 'star' || pr.kind === 'roto_shot' || pr.kind === 'thistle_down') {
+    } else if (pr.kind === 'star' || pr.kind === 'roto_shot' || pr.kind === 'thistle_down' || pr.kind === 'acid_slice') {
       ctx.save();
       ctx.translate(pr.x, pr.y);
       ctx.scale(pScale, pScale);
@@ -862,7 +887,9 @@ export function renderBattleEffects(
       pr.kind === 'stinger_bolt' ||
       pr.kind === 'pokra_stinger' ||
       pr.kind === 'splinter_bamboo' ||
-      pr.kind === 'iron_thistle'
+      pr.kind === 'iron_thistle' ||
+      pr.kind === 'electric_thorn' ||
+      pr.kind === 'lavender_burst'
     ) {
       drawPointedPetal(ctx, pr.x - 9 * pScale, pr.y, Math.PI / 2, 20 * pScale, 4.5 * pScale, col, darkenHex(col, 0.4), '#ffffff', 1.4);
     } else {
@@ -871,7 +898,7 @@ export function renderBattleEffects(
           ? 15
           : pr.kind === 'electric_orb' || pr.kind === 'pomegranate' || (pr.kind === 'spectral_seed' && pr.damage >= 35)
           ? 11
-          : pr.kind === 'kaboom_berry' || pr.kind === 'holly_berry' || pr.kind === 'pitaya_orb' || pr.kind === 'prickly_tuna' || pr.kind === 'acid_glob'
+          : pr.kind === 'kaboom_berry' || pr.kind === 'holly_berry' || pr.kind === 'pitaya_orb' || pr.kind === 'prickly_tuna' || pr.kind === 'acid_glob' || pr.kind === 'orchid_spore'
           ? 9
           : 7.5) * pScale;
       drawShadedCircle(ctx, pr.x, pr.y, radius, col, darkenHex(col, 0.38), 1.8);
@@ -922,6 +949,12 @@ export function renderBattleEffects(
           ? '#4c1d95'
           : cl.kind === 'violet_shrink'
           ? '#c084fc'
+          : cl.kind === 'spectral_fire'
+          ? '#38bdf8'
+          : cl.kind === 'lavender_mist'
+          ? '#c084fc'
+          : cl.kind === 'dragon_wind'
+          ? '#34d399'
           : '#a855f7';
       drawShadedCircle(ctx, cl.x, cl.y, cl.radius * 0.65, col, darkenHex(col, 0.35), 1.5, false);
     }

@@ -1,11 +1,17 @@
 import { PLANT_ORDER } from './plantsData';
-import { DAILY_STREAK_REWARDS, DAY7_CREATOR_PLANTS, SHOP_ITEMS_BY_ID } from './shopData';
+import {
+  DAILY_STREAK_REWARDS,
+  DAY7_CREATOR_PLANTS,
+  SHOP_ITEMS_BY_ID,
+  getMostExpensiveShopPlantPrice,
+} from './shopData';
 import { PlantId, SaveData, ShopItemId } from './types';
 import { WORLDS_BY_ID, WORLDS_DB, getWorldLevelReward } from './worldsData';
 
 export const SAVE_KEY = 'pvz_v2026_save_v1';
 export const RESET_MIGRATION_FLAG = 'pvz_v2026_reset_v3';
 export const TUTORIAL_COMPLETED_KEY = 'tutorialCompleted';
+export const CHRISTMAS_GIFT_KEY = 'christmas_gift_2026_claimed';
 const LEGACY_KEYS = ['pvz_v2026_beta_save_v1', 'pvz_v2026_save_v2'];
 
 function safeReadTutorialCompletedFlag(): boolean {
@@ -654,4 +660,39 @@ export function claimDailyStreakReward(
     bonusCoinsAllOwned,
     nextSave,
   };
+}
+
+export function hasClaimedChristmasGift(
+  storageObj: { getItem: (k: string) => string | null } | null = typeof localStorage !== 'undefined' ? localStorage : null,
+): boolean {
+  try {
+    return storageObj?.getItem(CHRISTMAS_GIFT_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function claimChristmasGift(
+  save: SaveData,
+  storageObj: { getItem: (k: string) => string | null; setItem: (k: string, v: string) => void } | null =
+    typeof localStorage !== 'undefined' ? localStorage : null,
+): { claimed: boolean; amount: number; nextSave: SaveData } {
+  try {
+    if (storageObj?.getItem(CHRISTMAS_GIFT_KEY) === 'true') {
+      return { claimed: false, amount: 0, nextSave: save };
+    }
+    const amount = getMostExpensiveShopPlantPrice();
+    storageObj?.setItem(CHRISTMAS_GIFT_KEY, 'true');
+    return {
+      claimed: true,
+      amount,
+      nextSave: {
+        ...save,
+        version: '1.0',
+        coins: save.coins + amount,
+      },
+    };
+  } catch {
+    return { claimed: false, amount: 0, nextSave: save };
+  }
 }

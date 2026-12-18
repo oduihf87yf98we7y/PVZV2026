@@ -1340,7 +1340,8 @@ export function drawCachedPlantSprite(
   const colTier = id === 'red_stinger' ? (pc <= 2 ? 0 : pc <= 5 ? 1 : 2) : 0;
   const wsVer = isWorkshop ? (getWorkshopPlant(id)?.updatedAt ?? 0) : 0;
 
-  const key = `P|${id}|${wsVer}|${scale.toFixed(2)}|${dpr}|${qt}|${hpTier}|${opts.armed ? 1 : 0}|${opts.hidden ? 1 : 0}|${opts.grown ? 1 : 0}|${opts.folded ? 1 : 0}|${opts.fullSpan ? 1 : 0}|${opts.shadowPowered ? 1 : 0}|${opts.shadowShield ? 1 : 0}|${opts.petalsLit ?? 0}|${opts.avocadoStage ?? 1}|${opts.chomping ? 1 : 0}|${opts.permanentEmpowered ? 1 : 0}|${opts.charges ?? 0}|${opts.spikerockHits ?? 0}|${Math.ceil(opts.cobCooldown ?? 0)}|${opts.eclipsePhase ?? ''}|${colTier}`;
+  const dragonSig = opts.ultimateDragonLanes?.join(',') ?? '';
+  const key = `P|${id}|${wsVer}|${scale.toFixed(2)}|${dpr}|${qt}|${hpTier}|${opts.armed ? 1 : 0}|${opts.hidden ? 1 : 0}|${opts.grown ? 1 : 0}|${opts.folded ? 1 : 0}|${opts.fullSpan ? 1 : 0}|${opts.shadowPowered ? 1 : 0}|${opts.shadowShield ? 1 : 0}|${opts.petalsLit ?? 0}|${opts.avocadoStage ?? 1}|${opts.chomping ? 1 : 0}|${opts.permanentEmpowered ? 1 : 0}|${opts.charges ?? 0}|${opts.spikerockHits ?? 0}|${Math.ceil(opts.cobCooldown ?? 0)}|${opts.eclipsePhase ?? ''}|${colTier}|${dragonSig}`;
 
   const w = opts.fullSpan ? 168 : 164;
   const h = opts.fullSpan ? 360 : 172;

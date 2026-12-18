@@ -213,7 +213,20 @@ export type PlantId =
   | 'iron_thistle'
   | 'acid_pitcher_plant'
   | 'goo_nut'
-  | 'goo_dragon_mouth';
+  | 'goo_dragon_mouth'
+  // Grupo 11 — 10 Nuevas Plantas Exclusivas de Tienda (#186–#195)
+  | 'parsley'
+  | 'cilantro'
+  | 'ultimate_snapdragon'
+  | 'acid_pineapple'
+  | 'gloomy_orchid'
+  | 'golden_tomato'
+  | 'ghost_pepper'
+  | 'electric_rose'
+  | 'whip_ivy'
+  | 'lavender';
+
+export type DragonElement = 'fire' | 'ice' | 'electric' | 'poison' | 'laser' | 'wind';
 
 export type PlantGroup = 'base' | 'botanical' | 'tactical' | 'final' | 'expansion' | 'shop';
 
@@ -284,7 +297,17 @@ export type ShopPlantId =
   | 'iron_thistle'
   | 'acid_pitcher_plant'
   | 'goo_nut'
-  | 'goo_dragon_mouth';
+  | 'goo_dragon_mouth'
+  | 'parsley'
+  | 'cilantro'
+  | 'ultimate_snapdragon'
+  | 'acid_pineapple'
+  | 'gloomy_orchid'
+  | 'golden_tomato'
+  | 'ghost_pepper'
+  | 'electric_rose'
+  | 'whip_ivy'
+  | 'lavender';
 export type ShopItemId = ShopPlantId | ShopUpgradeId;
 
 export interface PlantDef {
@@ -873,6 +896,7 @@ export interface PlantInstance {
   eclipsePhase?: 'sun' | 'eclipse'; // eclipse_sunflower alternating cycle
   crystalBiteCount?: number; // crystal_sunflower sun drop every 2 bites (max 3)
   crystalDropTotal?: number;
+  ultimateDragonLanes?: [DragonElement, DragonElement, DragonElement]; // 3 distinct random elements for top/mid/bot
 }
 
 export type PowerTileSymbol = 'alpha' | 'beta' | 'gamma';
@@ -1020,6 +1044,7 @@ export interface ZombieInstance {
   headlessFrenzy?: boolean;
   pinnedTimer?: number; // mandrake_root immobilized root trap
   acidSlowTimer?: number; // acid_pool / goo_nut / goo_dragon_mouth corrosive slow
+  acidCorrodeTimer?: number; // acid_pineapple +30% damage vulnerability from all plants
   mistSlowTimer?: number; // mist_hydrangea 3x3 cooling mist slow
   customWorkshopId?: string;
   customHitboxScale?: number;
@@ -1114,7 +1139,12 @@ export interface Projectile {
     | 'bramble_seed'
     | 'splinter_bamboo'
     | 'iron_thistle'
-    | 'acid_glob';
+    | 'acid_glob'
+    | 'cilantro_leaf'
+    | 'acid_slice'
+    | 'orchid_spore'
+    | 'electric_thorn'
+    | 'lavender_burst';
   fromZombie?: boolean;
   row: number;
   x: number;
@@ -1183,6 +1213,10 @@ export interface Projectile {
   armorBonusMult?: number; // iron_thistle +60% vs armor/helmets
   appliesCustomPoisonDps?: number;
   appliesCustomPoisonSec?: number;
+  ignoreArmor?: boolean;
+  ignoreShield?: boolean;
+  corrodesArmor?: boolean;
+  splitElectricOnHit?: boolean;
   customColor?: string;
   customScale?: number;
   customTrail?: 'none' | 'fire' | 'ice' | 'stars' | 'poison' | 'electric';
@@ -1305,7 +1339,10 @@ export interface FumeCloud {
     | 'dark_beam'
     | 'shadow_bomb'
     | 'violet_shrink'
-    | 'steam';
+    | 'steam'
+    | 'spectral_fire'
+    | 'lavender_mist'
+    | 'dragon_wind';
   x: number;
   y: number;
   radius: number;

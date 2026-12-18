@@ -1,5 +1,5 @@
 import type { VisualQuality } from './settings';
-import type { EnemyId, PlantId } from './types';
+import type { DragonElement, EnemyId, PlantId } from './types';
 
 export interface RenderSettings {
   screenShake?: boolean;
@@ -63,6 +63,7 @@ export interface SpriteDrawOpts {
   plantCol?: number;
   cottonShieldRatio?: number;
   eclipsePhase?: 'sun' | 'eclipse';
+  ultimateDragonLanes?: DragonElement[];
 }
 
 export interface ZombieDrawOpts {

@@ -5,14 +5,11 @@ import {
   Coins,
   Compass,
   Download,
-  FileJson,
   FlaskConical,
   GraduationCap,
   KeyRound,
-  QrCode,
   Settings,
   ShoppingBag,
-  Smartphone,
   Sparkles,
   Volume2,
   VolumeX,
@@ -43,8 +40,6 @@ interface TitleScreenProps {
   showPwaBanner: boolean;
   onInstallApp: () => void;
   onDismissPwaBanner: () => void;
-  onOpenMobileQr: () => void;
-  onOpenSaveBackup: () => void;
   onToggleMute: () => void;
   onPlayCampaign: () => void;
   onOpenWorldMap: () => void;
@@ -83,8 +78,6 @@ export function TitleScreen({
   showPwaBanner,
   onInstallApp,
   onDismissPwaBanner,
-  onOpenMobileQr,
-  onOpenSaveBackup,
   onToggleMute,
   onPlayCampaign,
   onOpenWorldMap,
@@ -539,29 +532,6 @@ export function TitleScreen({
               >
                 <Settings className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-stone-300 shrink-0" />
                 <span className="truncate">{t('settings')}</span>
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
-              <button
-                type="button"
-                data-testid="open-save-backup-btn"
-                onClick={onOpenSaveBackup}
-                className="flex min-h-[34px] items-center justify-center gap-1 rounded-xl border border-sky-400/45 bg-stone-900/90 px-2 py-1 text-[10px] sm:text-[11px] font-bold text-sky-200 hover:bg-sky-950/70 cursor-pointer"
-              >
-                <FileJson className="h-3.5 w-3.5 text-sky-400 shrink-0" />
-                <span className="truncate">Respaldo</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="open-mobile-qr-btn"
-                onClick={onOpenMobileQr}
-                className="flex min-h-[34px] items-center justify-center gap-1 rounded-xl border border-emerald-400/45 bg-stone-900/90 px-2 py-1 text-[10px] sm:text-[11px] font-bold text-emerald-200 hover:bg-emerald-950/70 cursor-pointer"
-              >
-                <Smartphone className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                <QrCode className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
-                <span className="truncate">Celular (QR)</span>
               </button>
             </div>
 
